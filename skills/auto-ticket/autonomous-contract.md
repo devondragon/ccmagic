@@ -253,7 +253,7 @@ The run record must always name the step and the reason that parked it, since a 
 | Local validation still failing after `max_validate_attempts` (Step 4b) | `validate-fix-cap` |
 | CI timed out, could not be read, or conflicts with the base and the merge of the base did not fix it (Step 4c) | `ci-wait` |
 | Still not clean after `max_feedback_passes` (Step 4e) | `feedback-cap` |
-| A merge of the base that could not be started or committed (Steps 0b, 4c) | `base-sync` |
+| A merge of the base that was needed and could not be made, started, or committed (Steps 0, 0b, 4c) | `base-sync` |
 | `ccm-finish-guard` refused the finish step (Step 5) | `finish-guard` |
 | No state named `merge_handoff_state` on the team | `handoff-state` |
 | A step still had no `ticket_content` after one retry | `grounding` |
