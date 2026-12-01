@@ -47,6 +47,13 @@ teardown() {
   rm -rf "$T"
 }
 
+# qgrep ARGS...: grep that prints nothing and reads all of its input. Use it
+# in place of grep -q at the end of a pipe: grep -q exits at its first match,
+# and under pipefail the writer before it (GNU sed or grep on CI) then fails
+# with EPIPE ("couldn't flush stdout: Broken pipe"), which fails the check.
+# BSD tools on macOS hide this, so a check can pass locally and fail on CI.
+qgrep() { grep "$@" >/dev/null; }
+
 # fx NAME JSON [RC] [STDERR]: write a gh stub fixture.
 fx() {
   printf '%s' "$2" >"$GH_FIXTURES/$1.json"
@@ -4106,22 +4113,22 @@ skills_standalone_review_covers_pr_head() {
   grep -qF '`git pull --ff-only`' "$rule" && missing+=" rule:bare-pull"
   grep -qF 'Never a bare `git pull`' "$rule" || missing+=" rule:no-bare-pull"
   f=$ROOT/skills/work-ticket/SKILL.md
-  section "$f" '^## Step 7:' '^## Step 8:' | grep -F '${CLAUDE_SKILL_DIR}/review-head.md' | grep -qF 'headRefOid' || missing+=" work-ticket:step7"
+  section "$f" '^## Step 7:' '^## Step 8:' | grep -F '${CLAUDE_SKILL_DIR}/review-head.md' | qgrep -F 'headRefOid' || missing+=" work-ticket:step7"
   for f in pr-feedback finish-ticket; do
-    grep -F '${CLAUDE_PLUGIN_ROOT}/skills/work-ticket/review-head.md' "$ROOT/skills/$f/SKILL.md" | grep -qF 'headRefOid' || missing+=" $f:check"
+    grep -F '${CLAUDE_PLUGIN_ROOT}/skills/work-ticket/review-head.md' "$ROOT/skills/$f/SKILL.md" | qgrep -F 'headRefOid' || missing+=" $f:check"
   done
   # pr-feedback's done needs a clean review of the PR head, and a
   # fixable-findings review gets a bounded fix loop.
   grep -qF 'whose `status:` is `clean` (step 5)' "$ROOT/skills/pr-feedback/SKILL.md" || missing+=" pr-feedback:done-clean"
-  grep -F 'On `fixable-findings`, fix the findings' "$ROOT/skills/pr-feedback/SKILL.md" | grep -qF 'max_review_fix_passes' || missing+=" pr-feedback:fix-loop"
+  grep -F 'On `fixable-findings`, fix the findings' "$ROOT/skills/pr-feedback/SKILL.md" | qgrep -F 'max_review_fix_passes' || missing+=" pr-feedback:fix-loop"
   # finish-ticket runs it again after it pushes a conflict merge; orchestrated,
   # where Step 3d skips itself, it returns needs-human instead of merging.
-  section "$ROOT/skills/finish-ticket/SKILL.md" '^### Handle merge conflicts' '^### Verify merge' | grep -qF '${CLAUDE_SKILL_DIR}/merge-conflicts.md' || missing+=" finish-ticket:conflict-file"
+  section "$ROOT/skills/finish-ticket/SKILL.md" '^### Handle merge conflicts' '^### Verify merge' | qgrep -F '${CLAUDE_SKILL_DIR}/merge-conflicts.md' || missing+=" finish-ticket:conflict-file"
   grep -qF "run Step 3d's review head check again on the new head" "$conf" 2>/dev/null || missing+=" conflicts:standalone"
-  grep -F '**Orchestrated**' "$conf" 2>/dev/null | grep -F 'Do not merge and do not hand off' | grep -qF 'needs-human' || missing+=" conflicts:orchestrated"
+  grep -F '**Orchestrated**' "$conf" 2>/dev/null | grep -F 'Do not merge and do not hand off' | qgrep -F 'needs-human' || missing+=" conflicts:orchestrated"
   grep -qF 'never merge or hand off on a stale review' "$ROOT/skills/finish-ticket/SKILL.md" || missing+=" finish-ticket:autonomous"
   # The Review head line sits under Reviews, after Changes requested.
-  grep -A1 -F '  Changes requested by {reviewer}' "$ROOT/skills/finish-ticket/SKILL.md" | grep -qF '  Review head:' || missing+=" finish-ticket:report-line"
+  grep -A1 -F '  Changes requested by {reviewer}' "$ROOT/skills/finish-ticket/SKILL.md" | qgrep -F '  Review head:' || missing+=" finish-ticket:report-line"
   # Both skills stay under the 500-line rule in .claude/CLAUDE.md.
   for f in work-ticket finish-ticket; do
     [ "$(wc -l <"$ROOT/skills/$f/SKILL.md")" -lt 500 ] || missing+=" $f:500-lines"
@@ -4138,9 +4145,9 @@ skills_run_record_v1_fallback_reason() {
     grep -qF '"fallback_reason": ' "$ROOT/$f" || missing+=" $f:key"
   done
   section "$ROOT/skills/auto-ticket/SKILL.md" '^### Key autonomous decisions' '^### Follow-ups' |
-    grep -qF 'fallback_reason' || missing+=" summary:decisions"
+    qgrep -F 'fallback_reason' || missing+=" summary:decisions"
   section "$ROOT/skills/auto-ticket/autonomous-contract.md" '^\*\*Autonomous decisions so far' '^\*\*Follow-ups' |
-    grep -qF 'fallback_reason' || missing+=" parked:decisions"
+    qgrep -F 'fallback_reason' || missing+=" parked:decisions"
   check "${missing# }" ""
 }
 
@@ -4216,13 +4223,13 @@ skills_finding_policy_wired() {
   grep -qF '## 11. Finding policy' "$c" || missing+=" contract:section"
   grep -qF -- '- {id/title}: {file}; declined: {kind}: {why}' "$c" || missing+=" contract:declined"
   for k in '`pre-existing:`' '`out of scope:`' '`needs a decision:`' '`too large:`' '`optional:`' '`too late: found on the last feedback pass`'; do
-    section "$c" '^## 11\. Finding policy' '^## 12' | grep -qF "$k" || missing+=" contract:kind[$k]"
+    section "$c" '^## 11\. Finding policy' '^## 12' | qgrep -F "$k" || missing+=" contract:kind[$k]"
   done
   grep -qF '`finding_policy` (default `fix-now`; contract §11;' "$s" || missing+=" auto:config"
-  grep -F '1. **Build the fix grounding.**' "$s" | grep -qF 'each item the review marked `[fix-now]`' || missing+=" auto:findings-to-fix"
+  grep -F '1. **Build the fix grounding.**' "$s" | qgrep -F 'each item the review marked `[fix-now]`' || missing+=" auto:findings-to-fix"
   grep -qF 'whose items all carried `[fix-now]` and whose `applied_findings:` declined every one (contract §11): skip item 3' "$s" || missing+=" auto:all-declined"
   grep -qF 'which is not a [fix-now] item' "$s" || missing+=" auto:decline-non-fix-now"
-  grep -F 'On the last feedback pass (this pass is number `max_feedback_passes`), send `last_feedback_pass: true`' "$s" | grep -qF '`too late: found on the last feedback pass`' || missing+=" auto:last-pass"
+  grep -F 'On the last feedback pass (this pass is number `max_feedback_passes`), send `last_feedback_pass: true`' "$s" | qgrep -F '`too late: found on the last feedback pass`' || missing+=" auto:last-pass"
   grep -qF 'only at Medium or above, so the loop converges' "$s" || missing+=" auto:converge"
   grep -qF '`fixed later in this run: pass {n}`' "$s" || missing+=" auto:declined-fixed-later"
   grep -qF 'add "finding_policy `{value as written}` read as `{value used}`" under Key autonomous decisions' "$s" || missing+=" auto:normalized-line"
@@ -4231,19 +4238,19 @@ skills_finding_policy_wired() {
   grep -qF '**Convergence on a re-review.**' "$c" || missing+=" contract:converge"
   grep -qF 'A suggestion is never a `[fix-now]` item' "$c" || missing+=" contract:suggestion"
   grep -qF 'declined: {kind}: {why}` for it' "$ROOT/skills/work-ticket/review-head.md" || missing+=" review-head:decline"
-  grep -F '6. **Review**' "$ROOT/skills/work-ticket/SKILL.md" | grep -qF 'decline a `[fix-now]` item' || missing+=" work:review-step"
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'last_feedback_pass: true' || missing+=" review:last-pass"
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'never a `[fix-now]` item' || missing+=" review:suggestion"
+  grep -F '6. **Review**' "$ROOT/skills/work-ticket/SKILL.md" | qgrep -F 'decline a `[fix-now]` item' || missing+=" work:review-step"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'last_feedback_pass: true' || missing+=" review:last-pass"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'never a `[fix-now]` item' || missing+=" review:suggestion"
   grep -qF '`too large: {why}:`' "$ROOT/agents/auto-review.md" || missing+=" agent:review-exceptions"
-  section "$ROOT/CHANGELOG.md" '^## \[3\.33\.0\]' '^### Added' | grep -qF 'Set `finding_policy: limited`' || missing+=" changelog:top"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.33\.0\]' '^### Added' | qgrep -F 'Set `finding_policy: limited`' || missing+=" changelog:top"
   grep -qF '`optional suggestion: {why}`' "$s" || missing+=" auto:optional-reason"
   grep -qF '`declined: not a defect: {why}`' "$s" || missing+=" auto:declined-reason"
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'return `fixable-findings`' || missing+=" review:fix-now"
-  grep -F -- '- **clean**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'no `[fix-now]` item left' || missing+=" review:clean"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'return `fixable-findings`' || missing+=" review:fix-now"
+  grep -F -- '- **clean**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'no `[fix-now]` item left' || missing+=" review:clean"
   grep -qF 'finding_policy:' "$ROOT/agents/auto-review.md" || missing+=" agent:review"
-  grep -F '1. **Apply every listed item, and only those.**' "$ROOT/skills/work-ticket/SKILL.md" | grep -qF 'never decline a CRITICAL finding' || missing+=" work:decline"
+  grep -F '1. **Apply every listed item, and only those.**' "$ROOT/skills/work-ticket/SKILL.md" | qgrep -F 'never decline a CRITICAL finding' || missing+=" work:decline"
   grep -qF '`[fix-now]` may be declined' "$ROOT/agents/auto-work.md" || missing+=" agent:work"
-  grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | grep -qF 'finding_policy: fix-now' || missing+=" pr-feedback"
+  grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | qgrep -F 'finding_policy: fix-now' || missing+=" pr-feedback"
   grep -qF 'finding_policy: fix-now' "$ROOT/agents/auto-feedback.md" || missing+=" agent:feedback"
   grep -qF '# finding_policy: fix-now' "$ROOT/docs/ccmagic.local.md.example" || missing+=" example"
   grep -qF '| `finding_policy` |' "$ROOT/docs/ccmagic.local.md.example" || missing+=" example:table"
@@ -4289,7 +4296,7 @@ skills_parent_record_has_no_openspec_key() {
   local f missing=
   for f in skills/auto-ticket/SKILL.md skills/auto-ticket/autonomous-contract.md; do
     awk '$0 == "<!-- ccmagic:spec-only -->" { b = 1 } $0 == "<!-- /ccmagic:spec-only -->" { b = 0 } b' "$ROOT/$f" |
-      grep -E 'parent.*(no `openspec` key|leave the key out)' | grep -qF 'drops a whole record' || missing+=" $f"
+      grep -E 'parent.*(no `openspec` key|leave the key out)' | qgrep -F 'drops a whole record' || missing+=" $f"
   done
   check "${missing# }" ""
 }
@@ -5577,25 +5584,25 @@ null
   # Item 7: this change is RV-214; RV-213 is the design.
   grep -qF 'Why (RV-214, 2026-12; the design is RV-213)' "$r" || missing+=" ticket-ids"
   # Item 2: install order.
-  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^### Added' | grep -qF "only after Reeve's findings list (reeve#355) is deployed" || missing+=" changelog-order"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^### Added' | qgrep -F "only after Reeve's findings list (reeve#355) is deployed" || missing+=" changelog-order"
   grep -qF 'Without `merge_owner: reeve`, filing is unchanged' "$r" || missing+=" unchanged-otherwise"
   grep -qF -- '- Kept by Reeve (`merge_owner: reeve` only): {item} ({kind}{, {severity}}; from {step}; Follow-up key: {key})' "$s" || missing+=" summary"
   grep -qF 'under `merge_owner: reeve` only, `Kept by Reeve: {item}' "$c" || missing+=" parked-template"
   grep -qF 'Under `merge_owner: reeve` nothing is filed on any transport' "$c" || missing+=" park-step4"
   grep -qF 'Under `merge_owner: reeve` nothing is filed: every item is recorded in the run record for Reeve' "$c" || missing+=" invariant"
   # Severity and the feature kind reach the steps that write the items.
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'names the finding'"'"'s severity in brackets' || missing+=" review:severity"
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'starts with `feature:`' || missing+=" review:feature"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'names the finding'"'"'s severity in brackets' || missing+=" review:severity"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'starts with `feature:`' || missing+=" review:feature"
   grep -qF '(`feature:`), and a pre-existing finding' "$ROOT/agents/auto-review.md" || missing+=" agent:feature"
   # Item 4: kind and severity do not depend on finding_policy.
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'Under `limited`, findings below Critical do not change the verdict and go in `follow_ups:` as before, and each item still starts with its kind' || missing+=" review:limited-kind"
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'starts with `limited:`' || missing+=" review:limited-prefix"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'Under `limited`, findings below Critical do not change the verdict and go in `follow_ups:` as before, and each item still starts with its kind' || missing+=" review:limited-kind"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'starts with `limited:`' || missing+=" review:limited-prefix"
   grep -qF 'Under `limited` the verdict and the fixes follow the policy, but every `follow_ups:` item still starts with its kind and severity' "$ROOT/agents/auto-review.md" || missing+=" agent:limited"
   grep -qF 'so the run record'"'"'s `kind` and `severity` do not depend on the policy' "$c" || missing+=" contract:limited"
   grep -qF '**Severity in a follow-up.** Under either policy' "$c" || missing+=" contract:severity-either"
-  grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | grep -qF '(`feature:`)' || missing+=" pr-feedback:feature"
+  grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | qgrep -F '(`feature:`)' || missing+=" pr-feedback:feature"
   grep -qF '**Severity in a follow-up.**' "$c" || missing+=" contract:severity"
-  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | grep -qF 'kept by Reeve' || missing+=" changelog"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | qgrep -F 'kept by Reeve' || missing+=" changelog"
   check "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" "3.34.0"
   check "${missing# }" ""
 }
@@ -5944,10 +5951,10 @@ skills_auto_ticket_follow_up_shapes() {
 skills_criterion_out_of_scope() {
   local w="$ROOT/skills/work-ticket/SKILL.md" r="$ROOT/skills/review-ticket/SKILL.md" missing=''
   grep -qF '**A criterion that needs an out-of-scope change.**' "$w" || missing+=" work:rule"
-  grep -F '**A criterion that needs an out-of-scope change.**' "$w" | grep -qF 'do not make that change' || missing+=" work:no-change"
-  grep -F '**A criterion that needs an out-of-scope change.**' "$w" | grep -qF 'not a `needs-human` reason' || missing+=" work:no-park"
-  grep -F 'stop with `needs-human` (the `reason` lists the unmet AC)' "$w" | grep -qF '*A criterion that needs an out-of-scope change*' || missing+=" work:autonomous"
-  grep -F '**A criterion that needs an out-of-scope change.**' "$r" | grep -qF 'Never ask for the excluded change' || missing+=" review:rule"
+  grep -F '**A criterion that needs an out-of-scope change.**' "$w" | qgrep -F 'do not make that change' || missing+=" work:no-change"
+  grep -F '**A criterion that needs an out-of-scope change.**' "$w" | qgrep -F 'not a `needs-human` reason' || missing+=" work:no-park"
+  grep -F 'stop with `needs-human` (the `reason` lists the unmet AC)' "$w" | qgrep -F '*A criterion that needs an out-of-scope change*' || missing+=" work:autonomous"
+  grep -F '**A criterion that needs an out-of-scope change.**' "$r" | qgrep -F 'Never ask for the excluded change' || missing+=" review:rule"
   check "${missing# }" ""
 }
 
@@ -5980,14 +5987,14 @@ skills_pr_description_refresh() {
   # the check in Step 4g before Step 5, and again before a park's note.
   grep -qF 'headRefOid --jq '"'"'{number,url,title,baseRefName,headRefName,headRefOid}'"'" "$a" || missing+=" auto:step2"
   grep -qF 'Keep `headRefOid` as `described_head` only when the PR was created in this run' "$a" || missing+=" auto:described-head"
-  grep -F '**4g.' "$a" | grep -qF 'start with `other failures: `' || missing+=" auto:4g-other-failures"
-  grep -F '**4g.' "$a" | grep -qF 'with the wait-key `{run_id}-desc`' || missing+=" auto:4g-ci-wait"
-  grep -F '**A criterion that needs an out-of-scope change.**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'not a finding and not a missing-AC item' || missing+=" review:note"
-  section "$a" '^\*\*4g\. Keep the PR description true' '^## Step 5' | grep -qF '${CLAUDE_PLUGIN_ROOT}/skills/pr/refresh-description.md' || missing+=" auto:4g"
-  grep -F '**4g.' "$a" | grep -qF 'A failed read or edit is never a park' || missing+=" auto:4g-no-park"
+  grep -F '**4g.' "$a" | qgrep -F 'start with `other failures: `' || missing+=" auto:4g-other-failures"
+  grep -F '**4g.' "$a" | qgrep -F 'with the wait-key `{run_id}-desc`' || missing+=" auto:4g-ci-wait"
+  grep -F '**A criterion that needs an out-of-scope change.**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'not a finding and not a missing-AC item' || missing+=" review:note"
+  section "$a" '^\*\*4g\. Keep the PR description true' '^## Step 5' | qgrep -F '${CLAUDE_PLUGIN_ROOT}/skills/pr/refresh-description.md' || missing+=" auto:4g"
+  grep -F '**4g.' "$a" | qgrep -F 'A failed read or edit is never a park' || missing+=" auto:4g-no-park"
   grep -qF '"PR description may be stale{ after {sha7}}: {why}"' "$a" || missing+=" auto:summary"
   grep -qF 'Step 4g cannot read or edit the PR description' "$a" || missing+=" auto:errors"
-  grep -F '5. **Comment the reason**' "$c" | grep -qF 'run its Step 4g description check now' || missing+=" contract:park"
+  grep -F '5. **Comment the reason**' "$c" | qgrep -F 'run its Step 4g description check now' || missing+=" contract:park"
   grep -qF '${CLAUDE_SKILL_DIR}/refresh-description.md' "$p" || missing+=" pr:open-pr"
   [ "$(wc -l <"$a")" -lt 500 ] || missing+=" auto:500-lines"
   check "${missing# }" ""
@@ -7228,7 +7235,7 @@ skills_run_record_spec_delta_from_pr_head() {
   local f missing=
   for f in skills/auto-ticket/SKILL.md skills/auto-ticket/autonomous-contract.md; do
     awk '$0 == "<!-- ccmagic:plain-delta -->" { b = 1 } $0 == "<!-- /ccmagic:plain-delta -->" { b = 0 } b' "$ROOT/$f" |
-      grep -qF 'ccm-spec-delta" record' || missing+=" $f"
+      qgrep -F 'ccm-spec-delta" record' || missing+=" $f"
   done
   # shellcheck disable=SC2016 # a literal ${CLAUDE_PLUGIN_ROOT}
   grep -qF 'Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta *), Bash(ccm-spec-delta *)' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto-ticket-grant"
@@ -7674,7 +7681,7 @@ harness_up_publishes_only_on_request() {
   harness_file
   CCM_HARNESS_PUBLISH=1 run "$BIN/ccm-harness" up ENG-12
   [[ $(jqval .published_url) == http://127.0.0.1:* ]] || { echo "    published_url: $(jqval .published_url)"; return 1; }
-  curl -fsS "$(jqval .published_url)/" | grep -q 'harness ok'
+  curl -fsS "$(jqval .published_url)/" | qgrep 'harness ok'
   "$BIN/ccm-harness" down ENG-12 >/dev/null
 }
 
