@@ -22,16 +22,21 @@
 #     validate: those steps change code (base-sync is the orchestrator's merge
 #     of the base, made with ccm-base-sync), and every change is validated
 #     before the run ends. A conflict fix pass is a work-ticket entry like any
-#     fix pass. The needs-human entries of a park never reach this guard.
+#     fix pass. The needs-human entries of a park never reach this guard;
+#   - no base-sync entry other than `done`: a base-sync needs-human is a park
+#     (SKILL.md Step 0 item 0, base-sync.md), never a verdict a later step
+#     resolves, so a run that went on past one would hand Reeve a record its
+#     gate parks as run-overrode-verdict (cclens2 CC2-12, 2026-12-01).
 # The first rule that fails is reported. A missing, empty, or malformed step
 # list fails as `steps-unreadable`, so the guard never passes on input it
 # could not read.
 #
 # Output: {status: "pass"} or {status: "fail", rule, stage, detail}
 #   rule  steps-unreadable | validate-missing | validate-not-done |
-#         review-missing | review-not-clean | changed-after-validate
-#   stage the auto-ticket stage to park at (validate, review-ticket, or
-#         finish-ticket for a step list it could not read)
+#         review-missing | review-not-clean | changed-after-validate |
+#         base-sync-not-done
+#   stage the auto-ticket stage to park at (validate, review-ticket,
+#         base-sync, or finish-ticket for a step list it could not read)
 #
 # Exit codes: 0 pass, 1 fail, 4 usage error.
 
@@ -39,7 +44,7 @@ set -euo pipefail
 
 for a in "$@"; do
   case $a in
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
     *) echo "ccm-finish-guard: unexpected argument $a" >&2; exit 4 ;;
   esac
 done
@@ -78,6 +83,11 @@ latest() {
     | map(select(.value.step == $s)) | last // empty' <<<"$steps"
 }
 describe() { jq -r '.value.status + (if .value.reason then " (" + .value.reason + ")" else "" end)' <<<"$1"; }
+
+b=$(jq -c '[.[] | select(.step != "finish-ticket")] | to_entries
+  | map(select(.value.step == "base-sync" and .value.status != "done")) | first // empty' <<<"$steps")
+[ -z "$b" ] ||
+  fail base-sync-not-done base-sync "a base-sync step returned $(describe "$b"), which parks the run, and later steps ran anyway"
 
 v=$(latest validate)
 [ -n "$v" ] || fail validate-missing validate "the run has no validate step, so its changes were never validated"
