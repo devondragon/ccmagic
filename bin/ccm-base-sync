@@ -19,7 +19,10 @@
 # base branch, the default branch (gh), origin/HEAD, develop, main.
 #
 # sync: merge origin/BASE into the current branch when its history does not
-#   contain it (on BASE itself, fast-forward only). A clean merge is kept
+#   contain it (on BASE itself, fast-forward only). A branch that already
+#   contains it is up-to-date whatever the working tree holds; uncommitted
+#   changes to tracked files (dirty) stop only a merge that is needed, and
+#   are never touched. A clean merge is kept
 #   (committed). A merge that conflicts is aborted, so the tree is exactly as
 #   before, and the conflicted paths are listed. A merge left in progress by
 #   an earlier begin is first undone as abort does (recovered: true); any
@@ -37,6 +40,16 @@
 #   conflict, which has no markers, still needs resolving); and the pass may
 #   add no untracked file (ignored files do not count). Stages tracked
 #   changes only (git add -u), then commits with git's merge message.
+# Every mode but push first takes ccmagic's own handoff file,
+#   .ccmagic-ticket.md, out of the index when HEAD does not track it, leaving
+#   the file on disk, before any reset or commit. A harness hook can stage a
+#   file the session writes (Cyrus's IntentToAddHook runs `git add
+#   --intent-to-add` on every new file that `git check-ignore` does not
+#   match), and the staged handoff file read as uncommitted changes to
+#   tracked files (cclens2 CC2-12, 2026-12-01). When the file is there, it is
+#   also added to the clone's info/exclude, once, so that hook skips it on
+#   later runs; the reason says when either happened. The handoff file never
+#   counts as a file added since begin.
 # push: push HEAD to origin's branch of the same name (the upstream's name
 #   when it has one on origin), never forced, and only to a branch origin
 #   already has (no-remote-branch otherwise: the work step creates it).
@@ -47,14 +60,19 @@
 #   start is left alone (error).
 #
 # Output: {mode, status, base, base_ref, base_sha, branch, head_before, head,
-#   behind, fast_forward, conflicts, pushed, recovered, reason}
+#   behind, fast_forward, conflicts, pushed, recovered, merge_in_progress,
+#   reason}
 #   status  not-applicable (no git repository, no origin remote, detached
 #           HEAD; abort: nothing to undo) | up-to-date | merged | pushed |
 #           no-remote-branch (push) | conflicting | unresolved (conclude) |
 #           in-progress (a merge begin did not start, a rebase, a
-#           cherry-pick, or a revert) | dirty (uncommitted tracked changes) |
+#           cherry-pick, or a revert) | dirty (uncommitted tracked changes
+#           and a merge is needed: behind > 0) |
 #           fetch-failed | error | push-failed | aborted
 #   behind  commits on origin/BASE the branch did not have
+#   merge_in_progress  a merge is left in the checkout (MERGE_HEAD exists),
+#           or an undo of one begin started failed partway; such a tree is
+#           never worked on, whatever behind says
 #
 # Exit codes: 0 not-applicable, up-to-date, merged, pushed, no-remote-branch,
 # aborted, and begin's conflicting; 1 sync's conflicting and unresolved;
@@ -67,7 +85,7 @@ set -euo pipefail
 mode="" base="" do_push=false
 for a in "$@"; do
   case $a in
-    -h|--help) sed -n '2,62p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,79p' "$0"; exit 0 ;;
   esac
 done
 [ $# -gt 0 ] || { echo "ccm-base-sync: a mode is required (sync, begin, conclude, push, abort)" >&2; exit 4; }
@@ -82,24 +100,27 @@ while [ $# -gt 0 ]; do
 done
 
 branch="" head_before="" head="" base_ref="" base_sha="" behind=0 ff=false pushed=false recovered=false
-conflicts='[]' push_note=""
+conflicts='[]' push_note="" handoff_note="" restoring=false gitdir=""
 
 emit() { # STATUS EXIT REASON
   local reason=$3
+  [ -z "$handoff_note" ] || reason="$reason; $handoff_note"
   [ -z "$push_note" ] || reason="$reason; $push_note"
+  local mip=false
+  if [ "$restoring" = true ] || { [ -n "$gitdir" ] && [ -e "$gitdir/MERGE_HEAD" ]; }; then mip=true; fi
   jq -n --arg mode "$mode" --arg status "$1" --arg base "$base" --arg base_ref "$base_ref" \
     --arg base_sha "$base_sha" --arg branch "$branch" --arg head_before "$head_before" --arg head "$head" \
     --argjson behind "$behind" --argjson ff "$ff" --argjson conflicts "$conflicts" --argjson pushed "$pushed" \
-    --argjson recovered "$recovered" --arg reason "$reason" \
+    --argjson recovered "$recovered" --arg reason "$reason" --argjson mip "$mip" \
     'def nul: if . == "" then null else . end;
      {$mode, $status, base: ($base | nul), base_ref: ($base_ref | nul), base_sha: ($base_sha | nul),
       branch: ($branch | nul), head_before: ($head_before | nul), head: ($head | nul), $behind,
-      fast_forward: $ff, $conflicts, $pushed, $recovered, reason: ($reason | nul)}'
+      fast_forward: $ff, $conflicts, $pushed, $recovered, merge_in_progress: $mip, reason: ($reason | nul)}'
   exit "$2"
 }
 first_line() { tr -d '\r' | sed -n '/./{p;q;}' | cut -c1-300; }
 unmerged_json() { git diff --name-only --diff-filter=U 2>/dev/null | jq -R . | jq -sc .; }
-untracked_list() { git ls-files --others --exclude-standard | LC_ALL=C sort -u; }
+untracked_list() { git ls-files --others --exclude-standard | grep -vxF .ccmagic-ticket.md | LC_ALL=C sort -u || true; }
 file_hash() { if [ -f "$1" ]; then git hash-object -- "$1"; else printf 'absent'; fi; }
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || emit not-applicable 0 "not a git repository"
@@ -111,6 +132,33 @@ head_before=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)
 head=$head_before
 gitdir=$(git rev-parse --path-format=absolute --git-dir)
 state=$(ccm_state_dir)/base-sync.json
+
+# ccmagic's handoff file is never the branch's content. When HEAD does not
+# track it but the index has it (a harness hook staged it), take it out of
+# the index; the file stays on disk for auto-ticket to read and delete. This
+# runs before any reset: restore's `git reset --hard` would delete a file
+# that is only intent-to-add, and conclude's `git add -u` would commit it.
+# When the file is there, also exclude it in the clone's info/exclude (once),
+# so a hook that skips ignored paths leaves it alone on later runs.
+handoff=.ccmagic-ticket.md
+if [ "$mode" != push ]; then
+  unstaged=false
+  if [ -n "$(git ls-files -- "$handoff")" ] && ! git cat-file -e "HEAD:$handoff" 2>/dev/null &&
+    git rm -q --cached -- "$handoff" >/dev/null 2>&1; then
+    unstaged=true
+    handoff_note="took ccmagic's $handoff out of the index, where a hook had staged it; the file was left on disk"
+  fi
+  if [ "$unstaged" = true ] || [ -e "$handoff" ]; then
+    exclude="$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+    # A last line with no newline would swallow the entry, so add one first.
+    lead=""
+    if [ -s "$exclude" ] && [ -n "$(tail -c1 "$exclude" 2>/dev/null)" ]; then lead=$'\n'; fi
+    if ! grep -qxF "/$handoff" "$exclude" 2>/dev/null &&
+      { mkdir -p "$(dirname "$exclude")" && printf '%s/%s\n' "$lead" "$handoff" >>"$exclude"; } 2>/dev/null; then
+      handoff_note="${handoff_note:+$handoff_note; }added /$handoff to $exclude"
+    fi
+  fi
+fi
 
 in_progress() {
   local f
@@ -124,6 +172,7 @@ in_progress() {
 # through emit on anything it cannot undo or verify.
 restore() {
   local rec_head rec_branch err extra
+  restoring=true
   rec_head=$(jq -r '.head // empty' "$state")
   rec_branch=$(jq -r '.branch // empty' "$state")
   [ -n "$rec_head" ] || emit error 2 "the record of the merge begin started has no HEAD; left the tree as it is"
@@ -141,6 +190,7 @@ restore() {
   extra=$(comm -13 <(jq -r '.untracked[]?' "$state" | LC_ALL=C sort -u) <(untracked_list))
   [ -z "$extra" ] || emit error 2 "files added since begin remain: $(paste -sd, - <<<"$extra")"
   command rm -f "$state"
+  restoring=false
 }
 
 if [ "$mode" = abort ]; then
@@ -233,9 +283,9 @@ if [ -f "$state" ]; then
   fi
 fi
 if p=$(in_progress); then emit in-progress 2 "a git operation is in progress ($p) that ccm-base-sync did not start; left the tree as it is"; fi
-if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
-  emit dirty 2 "the working tree has uncommitted changes to tracked files; left it as it is"
-fi
+
+dirty=false
+[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] || dirty=true
 note=""
 [ "$recovered" = false ] || note=" (first undid a merge an earlier begin left in progress)"
 if ! err=$(git fetch --quiet origin "+refs/heads/$base:refs/remotes/origin/$base" 2>&1); then
@@ -250,9 +300,17 @@ if [ -z "$head_before" ]; then
 fi
 if git merge-base --is-ancestor "$base_sha" HEAD; then
   [ "$do_push" = false ] || push_head || true
-  emit up-to-date 0 "$branch already contains $base_ref at ${base_sha:0:7}$note"
+  dnote=""
+  [ "$dirty" = false ] || dnote="; the working tree has uncommitted changes to tracked files, left as they are"
+  emit up-to-date 0 "$branch already contains $base_ref at ${base_sha:0:7}$note$dnote"
 fi
 behind=$(git rev-list --count "HEAD..$base_sha")
+
+# A merge is needed. Uncommitted changes to tracked files are never stashed,
+# committed, or discarded: the merge does not happen.
+if [ "$dirty" = true ]; then
+  emit dirty 2 "$branch is $behind commits behind $base_ref at ${base_sha:0:7}, and the working tree has uncommitted changes to tracked files ($(git status --porcelain --untracked-files=no | head -5 | sed 's/^...//' | paste -sd, -)), so the base was not merged; left the tree as it is$note"
+fi
 
 if [ "$branch" = "$base" ]; then
   if err=$(git merge --ff-only --quiet "$base_sha" 2>&1); then

@@ -628,6 +628,122 @@ basesync_usage() {
   check "$RC" "4"
 }
 
+
+# cclens2 CC2-12 (2026-12-01): a branch that already contains its base is
+# up-to-date whatever the tree holds. Uncommitted changes stop only a merge
+# that is needed, and are left as they are.
+basesync_up_to_date_with_a_dirty_tree() {
+  bs_origin
+  git checkout -q -b feature/ENG-11-x
+  local_commit a.txt a "feat: a"
+  printf 'wip' >a.txt
+  bs sync --base main
+  check "$(jqval .status),$RC,$(jqval .behind),$(cat a.txt)" "up-to-date,0,0,wip"
+  [[ $(jqval .reason) == *"uncommitted changes to tracked files, left as they are"* ]]
+}
+
+basesync_dirty_only_when_a_merge_is_needed() {
+  bs_origin
+  git checkout -q -b feature/ENG-12-x
+  local_commit a.txt a "feat: a"
+  upstream_commit b.txt b "feat: b"
+  printf 'wip' >a.txt
+  local before
+  before=$(git rev-parse HEAD)
+  bs sync --base main
+  check "$(jqval .status),$RC,$(jqval .behind),$(git rev-parse HEAD),$(cat a.txt)" "dirty,2,1,$before,wip"
+  [[ $(jqval .reason) == *"1 commits behind origin/main"*"(a.txt)"* ]]
+}
+
+# Cyrus's IntentToAddHook runs `git add --intent-to-add` on a file the
+# session writes, so the handoff file showed as a tracked change (` A`, then
+# ` D` once auto-ticket deleted it). sync takes it out of the index, keeps
+# the file, and excludes it for the next run.
+basesync_unstages_the_handoff_file() {
+  bs_origin
+  git checkout -q -b feature/CC2-12-x
+  local_commit a.txt a "feat: a"
+  upstream_commit b.txt b "feat: b"
+  printf 'R12. Packaging\n' >.ccmagic-ticket.md
+  git add --intent-to-add .ccmagic-ticket.md
+  check "$(git status --porcelain --untracked-files=no)" " A .ccmagic-ticket.md"
+  bs sync --base main
+  check "$(jqval .status),$RC,$(cat .ccmagic-ticket.md)" "merged,0,R12. Packaging"
+  [[ $(jqval .reason) == *"took ccmagic's .ccmagic-ticket.md out of the index"* ]]
+  check "$(git ls-files -- .ccmagic-ticket.md),$(git status --porcelain --untracked-files=all)" ","
+  grep -qxF /.ccmagic-ticket.md .git/info/exclude
+  # Deleted while still staged (the leftover a reused worktree kept).
+  git add --intent-to-add -f .ccmagic-ticket.md
+  rm -f .ccmagic-ticket.md
+  check "$(git status --porcelain --untracked-files=no)" " D .ccmagic-ticket.md"
+  bs sync --base main
+  check "$(jqval .status),$RC,$(git status --porcelain --untracked-files=no)" "up-to-date,0,"
+  # Added once, not again.
+  check "$(grep -cxF /.ccmagic-ticket.md .git/info/exclude)" "1"
+}
+
+# A handoff file the branch itself tracks is the repository's content: it
+# counts as a change like any other file.
+basesync_leaves_a_committed_handoff_file_alone() {
+  bs_origin
+  git checkout -q -b feature/ENG-13-x
+  local_commit .ccmagic-ticket.md old "chore: committed by mistake"
+  upstream_commit b.txt b "feat: b"
+  printf 'new' >.ccmagic-ticket.md
+  bs sync --base main
+  check "$(jqval .status),$RC,$(git ls-files -- .ccmagic-ticket.md)" "dirty,2,.ccmagic-ticket.md"
+}
+
+
+# Review of #128, finding 1: restore's reset --hard would delete a handoff
+# file that is only intent-to-add. It is unstaged first, and never counts as
+# a file added since begin, so recovery and abort keep it.
+basesync_recovery_keeps_the_handoff_file() {
+  abort_setup
+  bs begin --base main
+  printf 'ticket\n' >.ccmagic-ticket.md
+  git add --intent-to-add .ccmagic-ticket.md
+  bs sync --base main
+  check "$(jqval .status),$RC,$(jqval .recovered),$(jqval .merge_in_progress)" "conflicting,1,true,false"
+  check "$(cat .ccmagic-ticket.md),$(git ls-files -- .ccmagic-ticket.md)" "ticket,"
+  bs begin --base main
+  git add --intent-to-add -f .ccmagic-ticket.md
+  bs abort
+  check "$(jqval .status),$RC,$(cat .ccmagic-ticket.md)" "aborted,0,ticket"
+}
+
+# Finding 2: an exclude file whose last line has no newline gets one before
+# the entry. Finding 6: with no handoff file, the clone's exclude is left
+# alone, and the reason says when it is written.
+basesync_handoff_exclude_line() {
+  bs_origin
+  git checkout -q -b feature/ENG-14-x
+  local_commit a.txt a "feat: a"
+  printf '# mine\n*.local' >.git/info/exclude
+  bs sync --base main
+  check "$(jqval .status),$(cat .git/info/exclude)" $'up-to-date,# mine\n*.local'
+  [[ $(jqval .reason) != *"info/exclude"* ]]
+  printf 'ticket\n' >.ccmagic-ticket.md
+  bs sync --base main
+  check "$(cat .git/info/exclude)" $'# mine\n*.local\n/.ccmagic-ticket.md'
+  [[ $(jqval .reason) == *"added /.ccmagic-ticket.md to "*"info/exclude"* ]]
+  bs sync --base main
+  [[ $(jqval .reason) != *"info/exclude"* ]]
+}
+
+# Finding 3: an undo that fails partway leaves the merge in the checkout, and
+# says so, whatever behind is.
+basesync_restore_error_reports_merge_in_progress() {
+  abort_setup
+  bs begin --base main
+  local st
+  st=$(git rev-parse --path-format=absolute --git-dir)/ccmagic/base-sync.json
+  jq '.head = "0000000000000000000000000000000000000000"' "$st" >"$T/st" && command cp -f "$T/st" "$st"
+  bs sync --base main
+  check "$(jqval .status),$RC,$(jqval .behind),$(jqval .merge_in_progress)" "error,2,0,true"
+  [ -e .git/MERGE_HEAD ]
+}
+
 # ---- ccm-ci-status ---------------------------------------------------------
 
 ci_green() {
@@ -991,6 +1107,8 @@ merge_gate_passes_with_failed_advisory_check() {
   run "$BIN/ccm-merge-gate" 7
   check "$(jqval .pass),$RC,$(jqval '.ci.advisory[0].name')" "true,0,copilot-pull-request-reviewer"
 }
+
+
 
 # ---- ccm-ci-status --attribute (RV-165) -------------------------------------
 
@@ -5081,6 +5199,18 @@ finish_guard_base_sync_entries() {
   run_finish_guard '[{"step": "work-ticket", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "validate", "status": "done"}, {"step": "work-ticket", "status": "done", "reason": "fix pass 1 (conflict): applied 1 items"}, {"step": "base-sync", "status": "done"}, {"step": "review-ticket", "status": "clean"}]'
   check "$(jqval .rule),$RC" "changed-after-validate,1"
   run_finish_guard '[{"step": "work-ticket", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "validate", "status": "done"}, {"step": "work-ticket", "status": "done", "reason": "fix pass 1 (conflict): applied 1 items"}, {"step": "base-sync", "status": "done"}, {"step": "validate", "status": "done"}, {"step": "review-ticket", "status": "clean"}]'
+  check "$(jqval .status),$RC" "pass,0"
+}
+
+
+# cclens2 CC2-12 (2026-12-01): base-sync recorded needs-human for a skipped
+# sync and the run went on, so Reeve's gate parked the clean run as
+# run-overrode-verdict. A base-sync entry other than done is a park.
+finish_guard_fails_a_base_sync_park_the_run_went_past() {
+  run_finish_guard '[{"step": "base-sync", "status": "needs-human", "reason": "working tree dirty at start; left unsynced"}, {"step": "work-ticket", "status": "done", "reason": "https://github.com/devondragon/cclens2/pull/14"}, {"step": "review-ticket", "status": "fixable-findings"}, {"step": "work-ticket", "status": "done", "reason": "fix pass 1 (review): applied 1 items"}, {"step": "push", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "pr-feedback", "status": "done"}, {"step": "validate", "status": "done", "reason": "validation passed"}]'
+  check "$(jqval .status),$RC,$(jqval .rule),$(jqval .stage)" "fail,1,base-sync-not-done,base-sync"
+  [[ $(jqval .detail) == *"needs-human (working tree dirty at start; left unsynced)"* ]]
+  run_finish_guard '[{"step": "base-sync", "status": "done", "reason": "not synced: git fetch origin main failed"}, {"step": "work-ticket", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "validate", "status": "done"}]'
   check "$(jqval .status),$RC" "pass,0"
 }
 
