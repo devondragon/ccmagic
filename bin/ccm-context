@@ -14,6 +14,9 @@
 # base_branch, pr (object or null), config (resolved settings),
 # project_config (where the project .claude/ccmagic.local.md was read from:
 # "working-tree", a ref such as "origin/main", or null for none).
+# config_normalized ({} or {"finding_policy": "<value as written>"} when a
+# finding_policy other than fix-now or limited, in any case, was read as
+# fix-now, or a value in another case was lowercased).
 #
 # Without the file in the checkout, the project config is read from
 # origin/<base_branch> when that ref has it, so an old checkout never runs on
@@ -65,6 +68,14 @@ fi
 [ -z "$config_ref" ] || export CCM_CONFIG_REF="$config_ref"
 project_config=$(ccm_project_config_source)
 config=$(ccm_config_json)
+# finding_policy has two values (contract §11). Compare case-insensitively, and
+# read anything else as the default fix-now; config_normalized keeps the value
+# as written so the run summary can say it was changed.
+config_normalized=$(jq -c '(.finding_policy // "") as $v | ($v | ascii_downcase) as $l
+  | if $l == "fix-now" or $l == "limited" then (if $v == $l then {} else {finding_policy: $v} end)
+    else {finding_policy: $v} end' <<<"$config")
+config=$(jq -c '(.finding_policy // "" | ascii_downcase) as $l
+  | .finding_policy = (if $l == "limited" then "limited" else "fix-now" end)' <<<"$config")
 regex=$(jq -r '.ticket_id_regex' <<<"$config")
 url_base=$(jq -r '.ticket_url_base' <<<"$config")
 tracker_cfg=$(jq -r '.tracker' <<<"$config")
@@ -135,8 +146,10 @@ jq -n \
   --argjson pr "$pr" \
   --argjson config "$config" \
   --arg project_config "$project_config" \
+  --argjson config_normalized "$config_normalized" \
   'def nul: if . == "" then null else . end;
    {$repo_root, branch: ($branch | nul), $checkout,
     ticket_id: ($ticket_id | nul), ticket_source: ($ticket_source | nul),
     ticket_kind: ($ticket_kind | nul), tracker_hint: ($tracker_hint | nul),
-    $gh_available, $base_branch, $pr, $config, project_config: ($project_config | nul)}'
+    $gh_available, $base_branch, $pr, $config, project_config: ($project_config | nul),
+    $config_normalized}'

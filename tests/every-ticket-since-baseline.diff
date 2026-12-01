@@ -2,6 +2,15 @@
 # tests/run.sh, spec-only blocks removed on both sides. Written by
 #   CCM_WRITE_EVERY_TICKET_DIFF=1 bash tests/run.sh skills_non_spec
 ### agents/auto-feedback.md
+@@ -10,7 +10,7 @@ tools: Read, Write, Edit, Bash, Glob, Grep, Task, TodoWrite
+ 
+ You are running the **pr-feedback** step of an autonomous ticket run driven by `/ccmagic:auto-ticket`.
+ 
+-Follow the **preloaded `pr-feedback` procedure in autonomous mode** (triage → execute): apply address-now fixes, reply to declined/question threads, record each deferred/out-of-scope item as a short description in `follow_ups:` (the orchestrator files the tickets; contract §8), then push using the preloaded `push` procedure inline. Use the grounding block in your task prompt.
++Follow the **preloaded `pr-feedback` procedure in autonomous mode** (triage → execute): apply address-now fixes, reply to declined/question threads, record each deferred/out-of-scope item as a short description in `follow_ups:` (under the grounding block's `finding_policy: fix-now`, defer only for a contract §11 follow-up kind) (the orchestrator files the tickets; contract §8), then push using the preloaded `push` procedure inline. Use the grounding block in your task prompt.
+ 
+ A security fix, or a fix for a finding that depends on an invariant over untrusted input, follows contract §9 (`skills/auto-ticket/autonomous-contract.md`) before you push: rerun the reviewer's triggering inputs and any fuzzed or enumerated corpus against it (bounded by `timeout -k 5 60`, or `gtimeout -k 5 60` on macOS), and commit a property or parameterized test that states the invariant. If the fix still fails those inputs, do not push it or reply `fixed`; return `needs-human` naming the thread and the first failing input.
+ 
 @@ -31,7 +31,7 @@ follow_ups: [<short description of each deferred or out-of-scope item>]
  **No tracker access.** Read the ticket from the grounding block's `ticket_content:`. Do not fetch or update the ticket, and do not spawn a helper agent to do it; the orchestrator owns every tracker read and write (contract §8). Report a needed state change in `requested_state:` and anything to file in `follow_ups:`.
  
@@ -63,16 +72,18 @@
  **Keep every call in the foreground.** You are a subagent, and a subagent returns to the orchestrator the moment it ends its turn. Pass `run_in_background: false` on every `Task` (Agent) call and every Bash call you make, including the ones a preloaded procedure tells you to launch in parallel: put a parallel batch in one message, and each result comes back in that message. A background task reports only through a completion notification, which arrives after you have already returned, so its work is lost and your handshake is missing.
  
 ### agents/auto-review.md
-@@ -12,7 +12,7 @@ You are running the **review** step of an autonomous ticket run driven by `/ccma
+@@ -12,7 +12,9 @@ You are running the **review** step of an autonomous ticket run driven by `/ccma
  
  Follow the **preloaded `review-ticket` procedure in autonomous mode**, which itself uses the preloaded `review` procedure — run `review`'s pipeline inline (spawn its parallel analysis subagents via your `Task` tool as `review` describes). Use the grounding block in your task prompt.
  
 -Because you were invoked with an autonomous grounding block, you are **orchestrated** — on `needs-human`, emit the verdict and stop; do not park the ticket yourself. Report and verdict only; do not mutate code (the orchestrator sends the findings to the work step's fix pass). Your toolset has no Edit or Write for that reason; review stats are recorded through `ccm-review-route --record`, so never create or overwrite files.
 +Because you were invoked with an autonomous grounding block, you are **orchestrated** — on `needs-human`, emit the verdict and stop; do not park the ticket yourself. Report and verdict only; do not mutate code (the orchestrator sends the findings to the work step's fix pass). Your toolset has no Edit or Write for that reason; review stats are recorded through `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-review-route" --record NAME=N,... --local`, which writes outside the working tree, so never create or overwrite files and leave the working tree exactly as you found it.
++
++Apply the grounding block's `finding_policy:` as review-ticket's *Autonomous mode* and contract §11 say. Under `fix-now`, a defect the PR introduced (at any severity, on lines it touched or code it added), a missing test for code it added, or a doc or spec error it introduced is a `[fix-now]` item, and at least one makes the verdict `fixable-findings`. These are never `[fix-now]` and go in `follow_ups:` with their kind instead: a suggestion (`optional:`: style, naming, optional refactor, "consider", every QUICK INFO item), a fix out of scope (`out of scope:`), one that needs an owner's decision (`needs a decision:`), one too large for the PR (`too large: {why}:`), and a pre-existing finding (`pre-existing:`). On a re-review, a new finding on lines changed since the previous report is `[fix-now]` only at Medium or above. With `last_feedback_pass: true`, `[fix-now]` items go in `follow_ups:` as `too late: found on the last feedback pass:`, and only a CRITICAL finding or missing AC makes the verdict `fixable-findings`.
  
  Follow the preloaded procedures directly; do not re-invoke `/ccmagic:review-ticket` or `/ccmagic:review` as skills.
  
-@@ -30,7 +30,7 @@ follow_ups: [<any tickets or deferrals noted>]
+@@ -30,7 +32,7 @@ follow_ups: [<any tickets or deferrals noted>]
  **No tracker access.** Read the ticket from the grounding block's `ticket_content:`. Do not fetch or update the ticket, and do not spawn a helper agent to do it; the orchestrator owns every tracker read and write (contract §8). Report a needed state change in `requested_state:` and anything to file in `follow_ups:`.
  
  
@@ -123,7 +134,7 @@
 -**Fix pass.** When the grounding block carries `fix_pass:`, the orchestrator is sending back review findings or failed local checks on the work already in the PR, listed in `findings_to_fix:`. Follow the preloaded work-ticket's *Fix pass* section instead of implementing the ticket: stay on the current branch, apply only the listed items (a `systemic:` finding as a class, with the enumeration search re-run; a security or invariant finding under contract §9, with the verifier's inputs rerun and an invariant test added), run the narrowest covering tests, and leave the changes uncommitted. Do not commit, push, or open a PR: the orchestrator's push step does that after you return `done`. End with the `applied_findings:` section and, when there is something for the commit body, the `commit_notes:` section, then the fix-pass handshake (`reason: fix pass {n} ({fix_source}): applied {k} items`, no `requested_state:`).
 +**Never loosen a test.** On the first pass and on every fix pass, never disable, skip, or loosen a test or a check to make it pass; a test you cannot make pass is a `needs-human` naming it. When the ticket's description carries a `reeve:acceptance` block, or the `find` mode of `ccm-acceptance` reports acceptance tests for the ticket, follow the preloaded work-ticket's *Acceptance tests* rules (`acceptance.md` in its skill directory, contract §10): a tests ticket writes only under the named directory plus the marker, starts each test title with its `AC-<n>`, and treats "Criteria to test" as input, not scope; a build deletes the marker, runs the acceptance tests, never edits them, and stops `needs-human` naming a test that cannot pass.
 +
-+**Fix pass.** When the grounding block carries `fix_pass:`, the orchestrator is sending back review findings, unmet visual criteria, or failed local checks on the work already in the PR, listed in `findings_to_fix:`. For a visual item (`fix_source: visual`), Read the screenshot at the item's path and change the UI so the criterion holds; an item with id `harness` is a build or startup failure caused by this change, so fix its cause. For a merge conflict (`fix_source: conflict`, items `conflict: {path} | origin/{base} at {sha7}`), the orchestrator has started a merge of the base and its conflicts are in the tree: follow `base-conflict.md` in the preloaded work-ticket's skill directory, resolve them keeping both sides' intent, add no file, and do not commit or finish the merge; a conflict a human must decide is a `needs-human` whose reason starts `merge conflict with origin/{base} in {path}:`. Follow the preloaded work-ticket's *Fix pass* section instead of implementing the ticket: stay on the current branch, apply only the listed items (a `systemic:` finding as a class, with the enumeration search re-run; a security or invariant finding under contract §9, with the verifier's inputs rerun and an invariant test added), run the narrowest covering tests, and leave the changes uncommitted. Do not commit, push, or open a PR: the orchestrator's push step does that after you return `done`. End with the `applied_findings:` section and, when there is something for the commit body, the `commit_notes:` section, then the fix-pass handshake (`reason: fix pass {n} ({fix_source}): applied {k} items`, no `requested_state:`).
++**Fix pass.** When the grounding block carries `fix_pass:`, the orchestrator is sending back review findings, unmet visual criteria, or failed local checks on the work already in the PR, listed in `findings_to_fix:`. For a visual item (`fix_source: visual`), Read the screenshot at the item's path and change the UI so the criterion holds; an item with id `harness` is a build or startup failure caused by this change, so fix its cause. For a merge conflict (`fix_source: conflict`, items `conflict: {path} | origin/{base} at {sha7}`), the orchestrator has started a merge of the base and its conflicts are in the tree: follow `base-conflict.md` in the preloaded work-ticket's skill directory, resolve them keeping both sides' intent, add no file, and do not commit or finish the merge; a conflict a human must decide is a `needs-human` whose reason starts `merge conflict with origin/{base} in {path}:`. Follow the preloaded work-ticket's *Fix pass* section instead of implementing the ticket: stay on the current branch, apply only the listed items (a `systemic:` finding as a class, with the enumeration search re-run; a security or invariant finding under contract §9, with the verifier's inputs rerun and an invariant test added; an item marked `[fix-now]` may be declined with a reason as contract §11 says, never silently skipped), run the narrowest covering tests, and leave the changes uncommitted. Do not commit, push, or open a PR: the orchestrator's push step does that after you return `done`. End with the `applied_findings:` section and, when there is something for the commit body, the `commit_notes:` section, then the fix-pass handshake (`reason: fix pass {n} ({fix_source}): applied {k} items`, no `requested_state:`).
  
  End your output with the work-ticket autonomous handshake, verbatim (on a fix pass, the `applied_findings:` and `commit_notes:` sections come just before it):
  
@@ -196,7 +207,7 @@
 -   (Bare `ccm-context` works too; plugin `bin/` is on `PATH`.) Run it, and every other `ccm-*` call in this skill, as its own Bash call with nothing chained to it: a session with narrow Bash grants refuses a compound command as a whole when any other part of it is refused. Read `ticket_id` from its JSON: the argument (a leading `#` stripped), or the segment after the branch prefix (`feature/ENG-123-slug` gives `ENG-123`, `bugfix/42-slug` gives `42`), the same parse `/ccmagic:finish-ticket` Step 1 uses. Do not re-parse the branch yourself. If `ticket_id` is null, **exit cleanly** with a one-line message asking the caller to pass one (`/ccmagic:auto-ticket {TICKET-ID}`); this is a setup error, not a parkable ticket, so do not wait for input. The same JSON's `tracker_hint`, `gh_available`, and `config.tracker` feed item 1's cascade (settings and arg/branch shape); the MCP probe, CLI probe, and transport detection stay in item 1.
 -3. **Load config** from the same output's `config` object, which already applies the precedence project `.claude/ccmagic.local.md` over user `~/.claude/ccmagic.local.md` over the built-in defaults (see contract §5). An explicit arg still beats `config`. Do not re-read the config files. Keys: `needs_human_state`, `needs_human_label` (default `needs-human`), `merge_owner` (default `self`), `merge_handoff_state` (default `Awaiting Merge`), `max_feedback_passes` (default `3`), `max_review_fix_passes` (default `3`), `max_validate_attempts` (default `2`), `ci_timeout_minutes` (default `30`), `ci_poll_interval_seconds` (default `60`), plus the usual `tracker` / `ticket_url_base` / `github_repo`, and the per-step model overrides `model_work_ticket`, `model_review_ticket`, `model_pr_feedback`, `model_finish_ticket`, `model_validate`, `model_push`. The model keys have no built-in default in `ccm-context`, so they appear in `config` only when set; when absent, use the registry value.
 +   Call it by this path, not by the bare name `ccm-context`, which is not on `PATH` in every harness; fall back to the bare name only when the path form is not found. Run it, and every other `ccm-*` call in this skill, as its own Bash call with nothing chained to it: a session with narrow Bash grants refuses a compound command as a whole when any other part of it is refused. Read `ticket_id` from its JSON: the argument (a leading `#` stripped), or the segment after the branch prefix (`feature/ENG-123-slug` gives `ENG-123`, `bugfix/42-slug` gives `42`), the same parse `/ccmagic:finish-ticket` Step 1 uses. Do not re-parse the branch yourself. If `ticket_id` is null, **exit cleanly** with a one-line message asking the caller to pass one (`/ccmagic:auto-ticket {TICKET-ID}`); this is a setup error, not a parkable ticket, so do not wait for input. The same JSON's `tracker_hint`, `gh_available`, and `config.tracker` feed item 1's cascade (settings and arg/branch shape); the MCP probe, CLI probe, and transport detection stay in item 1.
-+3. **Load config** from the same output's `config` object, which already applies the precedence project `.claude/ccmagic.local.md` over user `~/.claude/ccmagic.local.md` over the built-in defaults (see contract §5). An explicit arg still beats `config`. Do not re-read the config files. Keys: `needs_human_state`, `needs_human_label` (default `needs-human`), `merge_owner` (default `self`), `merge_handoff_state` (default `Awaiting Merge`), `draft_until_finish` (default `false`; put `draft_until_finish: true` in the grounding block only when it is `true`), `max_feedback_passes` (default `3`), `max_review_fix_passes` (default `3`), `max_validate_attempts` (default `2`), `ci_timeout_minutes` (default `30`), `ci_poll_interval_seconds` (default `60`), `visual_checklist` (default `on`), plus the usual `tracker` / `ticket_url_base` / `github_repo`, and the per-step model overrides `model_work_ticket`, `model_review_ticket`, `model_pr_feedback`, `model_finish_ticket`, `model_validate`, `model_push`, `model_visual`. The model keys have no built-in default in `ccm-context`, so they appear in `config` only when set; when absent, use the registry value.
++3. **Load config** from the same output's `config` object, which already applies the precedence project `.claude/ccmagic.local.md` over user `~/.claude/ccmagic.local.md` over the built-in defaults (see contract §5). An explicit arg still beats `config`. Do not re-read the config files. Keys: `needs_human_state`, `needs_human_label` (default `needs-human`), `merge_owner` (default `self`), `merge_handoff_state` (default `Awaiting Merge`), `draft_until_finish` (default `false`; put `draft_until_finish: true` in the grounding block only when it is `true`), `max_feedback_passes` (default `3`), `max_review_fix_passes` (default `3`), `finding_policy` (default `fix-now`; contract §11; write exactly `fix-now` or `limited` from `config` to the grounding block, and when `ccm-context`'s `config_normalized` has a `finding_policy`, add "finding_policy `{value as written}` read as `{value used}`" under Key autonomous decisions), `max_validate_attempts` (default `2`), `ci_timeout_minutes` (default `30`), `ci_poll_interval_seconds` (default `60`), `visual_checklist` (default `on`), plus the usual `tracker` / `ticket_url_base` / `github_repo`, and the per-step model overrides `model_work_ticket`, `model_review_ticket`, `model_pr_feedback`, `model_finish_ticket`, `model_validate`, `model_push`, `model_visual`. The model keys have no built-in default in `ccm-context`, so they appear in `config` only when set; when absent, use the registry value.
  4. **Fetch the ticket** to confirm it exists (per the tracker's lookup in `work-ticket`/`review-ticket`), and keep its title, description, and acceptance criteria (a separate AC field too, if the tracker has one) exactly as written: the grounding block carries them to every step, and no step fetches the ticket again. If not found, stop (Sacred Rule). Then, on the **mcp** transport, assign the ticket to yourself and move it to In Progress, as `work-ticket` Step 2 describes for each tracker (the step agents no longer do this); if that fails, note it for the summary and continue. Under **prompt-relay** there is no MCP to fetch from, so instead confirm the ticket content (title + description) is present in the invocation arguments / grounding block, **or in a `.ccmagic-ticket.md` handoff file in the working directory**, read here in item 4 after `ccm-context` has run, never as the run's first call. The file is a fork-safe content source for harnesses (like Cyrus) that inject the ticket into a *parent* prompt the forked skill can't see. If you read it from the handoff file, delete it afterward with exactly `rm -f .ccmagic-ticket.md` as its own Bash call from the working directory, without a `cd` or other commands chained to it (the only `rm` this skill is granted, and a chained form doesn't match the grant) so it is never committed. If it's absent from all of these, stop with a setup-error message: this is the Sacred Rule made explicit, since the caller should have injected the content, so a missing body is a setup error, never a guess and never a park.
  5. **Build the grounding block** (contract §2) with the resolved values. Mint `run_id` first — a short unique id for this run (the last 6 digits of `date +%s`; skip `openssl` and other commands this skill doesn't grant); it keys the Step 6 idempotency guard. The block also carries the `transport:` line and, on every transport, the fenced `ticket_content:` section (contract §2), so every per-step agent receives the ticket body without fetching it. Prepend it to every sub-skill invocation below. `/ccmagic:auto-ticket` always drives sub-skills with `autonomous: true`, regardless of the `autonomous:` config default.
  
@@ -237,26 +248,33 @@
  
  ---
  
-@@ -120,17 +142,17 @@ Run the review-ticket step via `run_step` — `/ccmagic:review-ticket {TICKET-ID
+@@ -120,21 +142,21 @@ Run the review-ticket step via `run_step` — `/ccmagic:review-ticket {TICKET-ID
  - `clean` → record the handshake's `head:` as `reviewed_head`, the commit the last clean review read, and continue to Step 4.
  - `needs-human` → **route-and-stop** (stage = `review-ticket`).
  - `fixable-findings` → run a **bounded fix loop** (max `max_review_fix_passes` passes, default **3**). Do not edit the code yourself; the fixes run on the work step's model:
 -  1. **Build the fix grounding.** Copy each CRITICAL finding and each listed fixable missing-AC item from the review report into a `findings_to_fix:` section, exactly as written: id, title, file and line, detail, the `systemic:` tag and its enumeration, and the **Reproduction** when there is one. A delta report (pass 2 on) lists a finding that is still not fixed as a one-liner, so for that finding copy its full text from the earlier report that first raised it; keep each report's findings in your context until the loop ends. Add `fix_pass: {n}` (1 on the first pass, incrementing) and `fix_source: review` to the grounding block (contract §2).
-+  1. **Build the fix grounding.** Copy each CRITICAL finding and each listed fixable missing-AC item from the review report into a `findings_to_fix:` section, exactly as written (never a pre-existing finding, one on a line the PR did not touch; those reach the follow-up list through the review's `follow_ups:`, and a pre-existing Critical security finding comes back as `needs-human`, which parks the run): id, title, file and line, detail, the `systemic:` tag and its enumeration, and the **Reproduction** when there is one. A delta report (pass 2 on) lists a finding that is still not fixed as a one-liner, so for that finding copy its full text from the earlier report that first raised it; keep each report's findings in your context until the loop ends. Add `fix_pass: {n}` (1 on the first pass, incrementing) and `fix_source: review` to the grounding block (contract §2).
-   2. **Apply the fixes** via `run_step` on the work step (`auto-work`) with that grounding. It follows `work-ticket`'s *Fix pass*: it fixes a `systemic:` finding as a class and re-runs the enumeration search, applies contract §9 to a security or invariant finding, and leaves its changes uncommitted. Run the **fix-pass git check** (below) around it. On `needs-human` → **route-and-stop** (stage = `review-ticket`) with its reason; for a §9 fix that still fails, the reason names the finding and the first failing input, and nothing is pushed. On `done`, read the `applied_findings:` and `commit_notes:` sections above its handshake (contract §3). If `applied_findings:` is missing or leaves out an item you sent, **route-and-stop** (reason: "fix pass {n} (review) did not report {item}").
+-  2. **Apply the fixes** via `run_step` on the work step (`auto-work`) with that grounding. It follows `work-ticket`'s *Fix pass*: it fixes a `systemic:` finding as a class and re-runs the enumeration search, applies contract §9 to a security or invariant finding, and leaves its changes uncommitted. Run the **fix-pass git check** (below) around it. On `needs-human` → **route-and-stop** (stage = `review-ticket`) with its reason; for a §9 fix that still fails, the reason names the finding and the first failing input, and nothing is pushed. On `done`, read the `applied_findings:` and `commit_notes:` sections above its handshake (contract §3). If `applied_findings:` is missing or leaves out an item you sent, **route-and-stop** (reason: "fix pass {n} (review) did not report {item}").
++  1. **Build the fix grounding.** Copy each CRITICAL finding and each listed fixable missing-AC item from the review report into a `findings_to_fix:` section, exactly as written, and under `finding_policy: fix-now` also each item the review marked `[fix-now]` (contract §11: introduced findings below Critical on lines the PR touched or code it added, missing tests for code it added, doc or spec errors it introduced), keeping the mark (never a pre-existing finding, one on a line the PR did not touch; those reach the follow-up list through the review's `follow_ups:`, and a pre-existing Critical security finding comes back as `needs-human`, which parks the run): id, title, file and line, detail, the `systemic:` tag and its enumeration, and the **Reproduction** when there is one. A delta report (pass 2 on) lists a finding that is still not fixed as a one-liner, so for that finding copy its full text from the earlier report that first raised it; keep each report's findings in your context until the loop ends. Add `fix_pass: {n}` (1 on the first pass, incrementing) and `fix_source: review` to the grounding block (contract §2).
++  2. **Apply the fixes** via `run_step` on the work step (`auto-work`) with that grounding. It follows `work-ticket`'s *Fix pass*: it fixes a `systemic:` finding as a class and re-runs the enumeration search, applies contract §9 to a security or invariant finding, and leaves its changes uncommitted. Run the **fix-pass git check** (below) around it. On `needs-human` → **route-and-stop** (stage = `review-ticket`) with its reason; for a §9 fix that still fails, the reason names the finding and the first failing input, and nothing is pushed. On `done`, read the `applied_findings:` and `commit_notes:` sections above its handshake (contract §3). If `applied_findings:` is missing or leaves out an item you sent, **route-and-stop** (reason: "fix pass {n} (review) did not report {item}"). If any `declined:` line names an item you sent without the `[fix-now]` mark (a CRITICAL finding or a missing-AC item), **route-and-stop** (reason: "fix pass {n} (review) declined {item}, which is not a [fix-now] item").
    3. **Commit and push** via `/ccmagic:push` (run this via `run_step`), appending the work step's `commit_notes:` section to the push grounding when it reported one. This is the pass's only commit and push. If push returns `needs-human`, **route-and-stop**.
    4. **Re-review.** Re-invoke the review-ticket step via `run_step`, adding `review_pass: {review_pass}` to the grounding block (the run-wide review counter below, so 2 on the run's first re-review) so the reviewer produces a delta report (contract §2), and a `previous_findings:` section that copies the fix pass's `applied_findings:` list as reported, including the invariant test named for each finding fixed under contract §9, so the fresh review subagent knows what to verify.
    5. `clean` → record its `head:` as `reviewed_head` and continue to Step 4. `fixable-findings` again and passes remain → repeat from item 1 with the new report's findings. Passes exhausted still not clean, or `needs-human` → **route-and-stop** (reason: the outstanding findings).
  
 -`fix_pass` and `review_pass` count across the whole run. `review_pass` goes up by one on every review-ticket call: the first Step 3 review is pass 1 (sent without the key), each re-review here and each 4f re-review takes the next number. When 4f sends a late-push re-review's findings back to this loop, it continues from the passes already used, so `max_review_fix_passes` bounds every review fix pass in the run, not each entry to the loop.
-+`fix_pass` and `review_pass` count across the whole run. `review_pass` goes up by one on every review-ticket call: the first Step 3 review is pass 1 (sent without the key), each re-review here and each 4f re-review takes the next number. When 4f sends a late-push re-review's findings back to this loop, it continues from the passes already used, so `max_review_fix_passes` bounds every review fix pass in the run, not each entry to the loop. Step 2b's visual fix passes are numbered by `fix_pass` too but do not count against it.
++`fix_pass` and `review_pass` count across the whole run. `review_pass` goes up by one on every review-ticket call: the first Step 3 review is pass 1 (sent without the key), each re-review here and each 4f re-review takes the next number. When 4f sends a late-push re-review's findings back to this loop, it continues from the passes already used, so `max_review_fix_passes` bounds every review fix pass in the run, not each entry to the loop. Step 2b's visual fix passes are numbered by `fix_pass` too but do not count against it. Under `fix-now`, a re-review marks a net-new finding on lines changed since the previous report `[fix-now]` only at Medium or above, so the loop converges instead of chasing nits the fixes introduced (contract §11).
  
  The fix-pass keys (`fix_pass:`, `fix_source:`, `findings_to_fix:`) go only to the work step's fix pass, `previous_findings:` only to the re-review, and `commit_notes:` only to the push step; leave them out of every other step's grounding block.
  
 -**Fix-pass git check.** A fix pass must change files and leave them uncommitted on the PR's branch. Before each fix pass (here and in Step 4b), record `git rev-parse HEAD`, `git branch --show-current`, and the tree state `git status --porcelain` plus `git diff HEAD | git hash-object --stdin`. After a `done`, **route-and-stop** (reason names the fix pass and what went wrong) when:
 +**Fix-pass git check.** A fix pass must change files and leave them uncommitted on the PR's branch. Before each fix pass (here, in Steps 2b and 4b, and the conflict fix pass of `base-sync.md`), record `git rev-parse HEAD`, `git branch --show-current`, and the tree state `git status --porcelain` plus `git diff HEAD | git hash-object --stdin`. After a `done`, **route-and-stop** (reason names the fix pass and what went wrong) when:
  - the HEAD or the branch changed: "fix pass {n} ({fix_source}) committed or switched branch; it must leave changes uncommitted";
- - the tree state is unchanged: "fix pass {n} ({fix_source}) reported done but changed no files".
+-- the tree state is unchanged: "fix pass {n} ({fix_source}) reported done but changed no files".
++- the tree state is unchanged: "fix pass {n} ({fix_source}) reported done but changed no files". The exception is a review fix pass whose items all carried `[fix-now]` and whose `applied_findings:` declined every one (contract §11): skip item 3's push and go to item 4's re-review.
+ 
+-Only CRITICAL findings and closable missing-AC items gate here. Out-of-scope changes are flagged in the PR (review-ticket already posts them) and do not block.
++Under `finding_policy: limited`, only CRITICAL findings and closable missing-AC items gate here; under `fix-now`, `[fix-now]` items gate too, and a fix pass may decline one with a reason (contract §11), which the re-review checks. Out-of-scope changes are flagged in the PR (review-ticket already posts them) and do not block.
+ 
+ ---
  
 @@ -155,7 +177,7 @@ Everything this pass pushes is measured against `H`, so bot reviews triggered *b
  **4a. Apply feedback.** Run the pr-feedback step via `run_step` — `/ccmagic:pr-feedback {PR_NUMBER}` with the grounding block. Autonomous `pr-feedback` applies address-now fixes, replies to declined/question threads, records each defer/out-of-scope item as a short description in `follow_ups` (it files no tickets in an orchestrated run; Step 6 does), and pushes. Collect its handshake counts; its `follow_ups` go on the run's list like every step's.
@@ -280,7 +298,7 @@
  
      The script handles what this step used to spell out: the fine-grained-PAT 403 fallback to the Actions and commit-status APIs, the "no checks at all" case (no workflows and no required checks means `no-ci`; otherwise it keeps waiting for a run to register), and quick transient `gh` failures. Don't re-derive CI state from `gh pr checks` output.
    - Then read the review threads against `H`:
-@@ -179,8 +203,10 @@ Everything this pass pushes is measured against `H`, so bot reviews triggered *b
+@@ -179,30 +203,36 @@ Everything this pass pushes is measured against `H`, so bot reviews triggered *b
    - `open_thread_count` is 0, and
    - the final `ccm-ci-status` status was `green` or `no-ci`.
  
@@ -292,7 +310,12 @@
    - a `needs-human` item surfaced → **route-and-stop**.
    - **pass cap hit and still not clean** → **route-and-stop** (reason: "still not clean after {max_feedback_passes} feedback passes: {what remains}").
  
-@@ -192,17 +218,21 @@ Everything this pass pushes is measured against `H`, so bot reviews triggered *b
+ **4f. Re-review after a late push.** A push in 4a or 4b moves the PR head past `reviewed_head`, and a merge gate that binds the review to the head (Reeve parks any other head as `review-not-clean`, RV-1) would reject the last report. So review the pushed head before finishing. Run the review-ticket step via `run_step` with `review_pass: {review_pass}` (the run-wide counter from Step 3, one more than the last review-ticket call) and a `previous_findings:` section listing what this feedback pass pushed: each 4b fix pass's `applied_findings:` as reported, and one line per commit since the reviewed head from `git log --format='- %h %s' {reviewed_head}..HEAD`. The reviewer posts a delta report whose handshake `head:` is the commit it read. Then:
+   - `clean` → read the PR head again as in 4e. If the report's `head:` equals it, record it as `reviewed_head` and continue to Step 5: CI and the review threads already settled on this head in 4c, and the review posts a comment without pushing. A missing `head:`, a different head, or a failed read → **route-and-stop** (stage = `review-ticket`, reason: "re-review after a late push read {head, or no head}, but the PR head is {sha}").
+   - `needs-human` → **route-and-stop** (stage = `review-ticket`).
+-  - `fixable-findings` on the last feedback pass (this pass is number `max_feedback_passes`) → **route-and-stop** before any fix pass (stage = `review-ticket`, reason: "late-push re-review found fixable findings on the last of {max_feedback_passes} feedback passes: {findings}"), since a fix pushed now could get no CI run or bot review. Nothing is fixed or pushed.
++  - On the last feedback pass (this pass is number `max_feedback_passes`), send `last_feedback_pass: true` with this re-review: under `fix-now` it then lists `[fix-now]` items as `too late: found on the last feedback pass` follow-ups, which Step 6 files, and returns `clean` unless a CRITICAL finding or missing AC remains (contract §11). `fixable-findings` on the last feedback pass → **route-and-stop** before any fix pass (stage = `review-ticket`, reason: "late-push re-review found fixable findings on the last of {max_feedback_passes} feedback passes: {findings}"), since a fix pushed now could get no CI run or bot review. Nothing is fixed or pushed.
+   - `fixable-findings` with feedback passes left → run the Step 3 fix loop (items 1 to 5) on this report, continuing its pass count, so only the fix passes left under `max_review_fix_passes` remain. With none left → **route-and-stop** (stage = `review-ticket`, reason: "late-push re-review found fixable findings and no review fix passes remain: {findings}"). When the loop ends `clean`, its fix push has had no CI run or bot review yet, so return to the top of Step 4 for the next feedback pass.
  
  Each 4f follows a feedback pass that pushed, so a run makes at most `max_feedback_passes` late-push re-reviews, plus the fix loop's re-reviews under `max_review_fix_passes`; there is no separate limit. Whenever a limit stops the run while the PR head is ahead of `reviewed_head`, the run parks. It never finishes on a stale review.
  
@@ -326,7 +349,7 @@
 +
 +- **file it**: on mcp, create a ticket in the same tracker and team (Linear `save_issue` in the ticket's `project` and related to `{TICKET-ID}`, `gh issue create`, or the Atlassian MCP) with a title and a description in one of the two shapes under *Follow-up descriptions* below, then list its ID. The key names the file and symbol (for example `AbuseManager.ipMatchesCIDR`) or the config key or route the item is about, one key per item. The same finding must produce the same key, so use the most specific stable identifier, never prose. Never file a follow-up as a sub-issue of another issue: no `parentId`, since a parent the run does not own (a spec change's parent, for one) can reach Done with an open child; or
 +- **already filed**: an earlier filed id from the collection above, an open ticket whose description holds the same `Follow-up key:` line or that plainly describes the same defect, or a ticket related to or mentioned on this ticket or PR that carries the key or clearly matches the item's one-liner. Do not file. List the item in the summary and the run record as already a ticket with that id, reason `already filed`. Comment on the existing ticket, "Also raised by run {run_id} on PR #{n} ({step}).", only when a step of this run raised the item; a carried-over item that is already a ticket gets no comment, so a rerun does not comment on old tickets again; or
-+- **don't file it**, with a one-line reason that starts with its kind: `already a ticket` (an ID the step named; list it as is), `duplicate of {item}` (another item in this list), `fixed later in this run: {commit or pass}`, `fixed since run {earlier run_id}` (a carried-over item, below), or `too minor: {why}`. These, with `already filed`, are the known don't-file reasons.
++- **don't file it**, with a one-line reason that starts with its kind: `already a ticket` (an ID the step named; list it as is), `duplicate of {item}` (another item in this list), `fixed later in this run: {commit or pass}` (also for a fix pass's `declined:` item that a later pass fixed after a re-review rejected the decline: `fixed later in this run: pass {n}`), `fixed since run {earlier run_id}` (a carried-over item, below), `too minor: {why}`, and under `finding_policy: fix-now` (contract §11) `optional suggestion: {why}` (a review item starting `optional:`, never filed) and `declined: not a defect: {why}` (a fix pass's `declined: not a defect:` item). These, with `already filed`, are the known don't-file reasons. Under `fix-now`, a review item starting `pre-existing:`, `out of scope:`, `needs a decision:`, `too large:`, or `too late:`, and a fix pass's other `declined:` items, are filed as usual; under `limited`, every review item is, as before 3.33.0.
 +
 +If the search or the comment fails, that is not a park: file the item as in the first option and say in the summary that the duplicate search or the comment failed. If the create itself fails, that is not a park either: list the item as not filed with the reason `create failed: {error}`, go on with the next item, and let the run end as it would have.
 +
@@ -491,29 +514,33 @@
  | `route-and-stop` can't move state (no matching state) | **mcp:** apply `needs_human_label`, leave state unchanged, still post the comment (contract §4). **prompt-relay:** contract §4's prompt-relay branch applies — no state/label writes; PR comment + relayed parked note. |
  
 ### skills/auto-ticket/autonomous-contract.md
-@@ -33,13 +33,18 @@ needs_human_state: {value}
+@@ -33,13 +33,22 @@ needs_human_state: {value}
  needs_human_label: {value}
  merge_owner: {self | reeve}
  merge_handoff_state: {value}
 +draft_until_finish: {true, only when config sets it; absent otherwise}
  max_feedback_passes: {n}
++finding_policy: {fix-now | limited}
  review_pass: {n, only on re-reviews (Step 3 fix loop, Step 4f late push); absent on the first review pass}
 -fix_pass: {n, only on a fix pass of the work step (Step 3 or 4b); absent otherwise}
 -fix_source: {review | validate, only with fix_pass}
 +fix_pass: {n, only on a fix pass of the work step (Step 0b, 2b, 3, 4b, or 4c); absent otherwise}
 +fix_source: {review | validate | visual | conflict, only with fix_pass}
 +visual_round: {n, only to the visual step (Step 2b): 1 on the first round, up to 3}
++last_feedback_pass: {true, only to Step 4f's late-push re-review on the last feedback pass; absent otherwise (§11)}
 +ci_handoff: {true, only to the finish step, and only when Step 4d found the pass clean with red CI; absent otherwise}
  ```
  
 -`merge_owner` and `merge_handoff_state` come from config (§5) with defaults `self` and `Awaiting Merge`; only `finish-ticket` acts on them.
++`finding_policy` comes from config (§5, default `fix-now`) and is on every grounding block; the review step, the work step's fix pass, and the pr-feedback step act on it (§11).
++
 +`merge_owner` and `merge_handoff_state` come from config (§5) with defaults `self` and `Awaiting Merge`; only `finish-ticket` acts on them. `ci_handoff: true` (RV-165) tells the finish step that CI is red and the orchestrator found no failure attributable to the PR (`ccm-ci-status` with `--attribute`); the finish step runs `ccm-merge-gate` with `--red-ci-handoff`, which checks the attribution again and takes it only under `merge_owner: reeve`, and hands off with CI red. It never lets a run merge.
 +
 +`draft_until_finish: true` comes from config (§5, default `false`). With it, the work step opens the PR as a draft (`gh pr create --draft`), and only the finish step marks it ready for review (`gh pr ready`), after its merge gate passes and before it merges or hands off (`finish-ticket` Step 5b). A reviewer that triggers on GitHub's `ready_for_review` event then runs once, on the head the run finishes with, instead of on every push. A run that parks leaves the PR a draft. If marking it ready fails, the finish step returns `needs-human` and neither merges nor hands off.
  
  The block always carries the ticket content, on every transport. The orchestrator fetches the ticket once in its Step 0 (under prompt-relay it takes the content from the invocation instead, §7) and appends a `ticket_content:` section:
  
-@@ -68,7 +73,19 @@ previous_findings:
+@@ -68,21 +77,48 @@ previous_findings:
  
  The `invariant test:` suffix appears only for a security or invariant finding fixed under §9; the reviewer checks that the test states the invariant and passes, and does not re-derive the invariant from scratch. The list is the `applied_findings:` section the work step's fix pass reported (below), copied as reported.
  
@@ -534,9 +561,12 @@
  
  ```
  findings_to_fix:
-@@ -76,13 +93,27 @@ findings_to_fix:
- {review: each CRITICAL finding and fixable missing-AC item, copied from the review report as written,
-  with its id, title, file and line, detail, systemic: enumeration, and Reproduction}
+ ~~~
+-{review: each CRITICAL finding and fixable missing-AC item, copied from the review report as written,
+- with its id, title, file and line, detail, systemic: enumeration, and Reproduction}
++{review: each CRITICAL finding and fixable missing-AC item, and under finding_policy: fix-now each item the
++ review marked [fix-now] (§11), copied from the review report as written, with its id, title, file and line,
++ detail, systemic: enumeration, and Reproduction}
  {validate: the validate step's failures: section as reported (§3)}
 +{conflict: one line per conflicted path, conflict: {path} | origin/{base} at {sha7}}
  ~~~
@@ -562,7 +592,7 @@
  A sub-skill that sees `orchestrator:` in its grounding block must **not** park on `needs-human` — it emits the handshake and returns control so the orchestrator performs the single route-and-stop.
  
  `auto-ticket` always runs each step in a per-step subagent (`agents/auto-*.md`) on the step's model, passing this grounding block as the child's task prompt and reading back the child's handshake (§3). The child agents preload their lifecycle skill rather than invoking it, so the step runs on the agent's model. The grounding block and handshake are unchanged by this — they're identical to how a directly-invoked sub-skill reads and emits them.
-@@ -110,7 +141,8 @@ Which values each sub-skill can emit:
+@@ -110,7 +146,8 @@ Which values each sub-skill can emit:
  | `pr-feedback` | `done` \| `needs-human` |
  | `validate` | `done` \| `needs-human` |
  | `push` | `done` \| `needs-human` |
@@ -572,11 +602,21 @@
  
  On a fix pass (§2) the work step's report carries an `applied_findings:` section and, when there is something to note, a `commit_notes:` section, both fenced and just **before** the handshake block, so the handshake stays last:
  
-@@ -128,7 +160,22 @@ commit_notes:
+@@ -119,6 +156,7 @@ applied_findings:
+ ~~~
+ - {id/title}: {file}
+ - {id/title}: {file}; invariant test: {test file and name}
++- {id/title}: {file}; declined: {kind}: {why}
+ ~~~
+ commit_notes:
+ ~~~
+@@ -126,9 +164,24 @@ commit_notes:
+ ~~~
+ ```
  
- `applied_findings:` lists every item from `findings_to_fix:`, one line each, in the `previous_findings:` format; for a validate fix the id/title is the check name. The orchestrator copies it into the re-review's `previous_findings:` and treats a missing section, or a missing item, as a failed pass. `commit_notes:` is omitted when there is nothing to note. Each line starts with the repository file it concerns (for a §9 note, the invariant test). The orchestrator appends the section to the push step's grounding block, and `push` writes each line into the body of the commit that holds that file, or into the first commit's body when no commit holds it, so no note is dropped. The fix pass's handshake is `status: done | needs-human`, `reason: fix pass {n} ({fix_source}): applied {k} items` (or on `needs-human`, the item it could not fix; for a §9 fix that still fails, the finding and the first failing input), and `follow_ups:`, with no `requested_state:`.
- 
--When a check fails, the validate step's report carries a `failures:` section just before its handshake, and its `reason` starts with `failed:`. The orchestrator copies the section into a validate fix pass's `findings_to_fix:`:
+-`applied_findings:` lists every item from `findings_to_fix:`, one line each, in the `previous_findings:` format; for a validate fix the id/title is the check name. The orchestrator copies it into the re-review's `previous_findings:` and treats a missing section, or a missing item, as a failed pass. `commit_notes:` is omitted when there is nothing to note. Each line starts with the repository file it concerns (for a §9 note, the invariant test). The orchestrator appends the section to the push step's grounding block, and `push` writes each line into the body of the commit that holds that file, or into the first commit's body when no commit holds it, so no note is dropped. The fix pass's handshake is `status: done | needs-human`, `reason: fix pass {n} ({fix_source}): applied {k} items` (or on `needs-human`, the item it could not fix; for a §9 fix that still fails, the finding and the first failing input), and `follow_ups:`, with no `requested_state:`.
++`applied_findings:` lists every item from `findings_to_fix:`, one line each, in the `previous_findings:` format; for a validate fix the id/title is the check name. The orchestrator copies it into the re-review's `previous_findings:` and treats a missing section, or a missing item, as a failed pass. A `declined:` line is allowed only for an item marked `[fix-now]` (§11). `commit_notes:` is omitted when there is nothing to note. Each line starts with the repository file it concerns (for a §9 note, the invariant test). The orchestrator appends the section to the push step's grounding block, and `push` writes each line into the body of the commit that holds that file, or into the first commit's body when no commit holds it, so no note is dropped. The fix pass's handshake is `status: done | needs-human`, `reason: fix pass {n} ({fix_source}): applied {k} items` (or on `needs-human`, the item it could not fix; for a §9 fix that still fails, the finding and the first failing input), and `follow_ups:`, with no `requested_state:`.
++
 +The visual step's report carries these sections just **before** its handshake, so the handshake stays last:
 +
 +```
@@ -591,12 +631,13 @@
 +`judged_head` is the PR head the screenshots were taken from (`none` when the harness never ran). `visual_results:` has one line per criterion it was sent; it is empty unless `harness: ran`. A visual report that is missing, unparseable, or lacks `harness:` or `visual_results:` is the one exception to the missing-handshake rule below: the orchestrator treats it as `harness: could-not-start: visual step returned no report`, takes the harness down, lists the criteria on the UAT checklist, and continues, since a visual criterion is never a reason to park (§4). An evidence failure never changes a judgment.
 +
 +A validate `done` has one of four reasons: `validation passed`, `no checks configured`, `validation passed; test passed only on rerun: {files}`, or `local tests failed, CI passed on {sha7}: {files}` (RV-166). `ccm-validate` reruns a failed test check once (only the failed files for vitest and jest, the whole command otherwise); when the rerun fails too and it is the only failed check, `ccm-validate` with `--ci-confirm` decides: CI green on the pushed head, with a clean working tree, at least one counted check that ran and passed, and no failed `ci.ignore` check, makes the step `done`, and anything else leaves it `failed:`. The last two reasons go into the run summary's "Key autonomous decisions", and neither counts as validate passing for the RV-165 red-CI hand-off.
-+
+ 
+-When a check fails, the validate step's report carries a `failures:` section just before its handshake, and its `reason` starts with `failed:`. The orchestrator copies the section into a validate fix pass's `findings_to_fix:`:
 +A validate `needs-human` has one of two reasons. `environment:` means `ccm-validate` found the root `package.json`'s dependencies missing and could not install them (no lockfile, the lockfile's tool missing, or the install failing or timing out), so no check ran; there is no `failures:` section, and the orchestrator parks without a fix pass. `failed:` means a check ran and failed. When a check fails, the validate step's report carries a `failures:` section just before its handshake, and its `reason` starts with `failed:`. The orchestrator copies the section into a validate fix pass's `findings_to_fix:`:
  
  ```
  failures:
-@@ -155,15 +202,39 @@ In an orchestrated run (§8) a sub-skill that would have transitioned ticket sta
+@@ -155,15 +208,39 @@ In an orchestrated run (§8) a sub-skill that would have transitioned ticket sta
  
  The single routine the orchestrator (or a standalone top-level sub-skill) runs whenever an outcome is `needs-human`, the feedback-pass cap is hit still-not-clean, or CI/validation can't be made green within bounds. **Never merge in this path.**
  
@@ -638,7 +679,7 @@
  
  ### Parked-comment template
  
-@@ -181,11 +252,11 @@ The single routine the orchestrator (or a standalone top-level sub-skill) runs w
+@@ -181,11 +258,11 @@ The single routine the orchestrator (or a standalone top-level sub-skill) runs w
  **Autonomous decisions so far:**
  {bullet list: classification, minor choices made, drift flagged, and on a v1 fallback "Run record fell back to version 1: {fallback_reason}"}
  
@@ -652,7 +693,7 @@
  ```
  
  Nothing was merged. Resolve the item above (and any uncommitted changes), then re-run `/ccmagic:auto-ticket {TICKET-ID}` (or continue manually).
-@@ -195,10 +266,11 @@ The keys and rules are the same as the Step 6 `### Run record` block (contract 
+@@ -195,10 +272,11 @@ The keys and rules are the same as the Step 6 `### Run record` block (contract 
  
  ### Under the prompt-relay transport
  
@@ -666,7 +707,7 @@
  
  ## 5. Config keys
  
-@@ -209,17 +281,20 @@ When the run is on the **prompt-relay transport** (§7), the park routine change
+@@ -209,17 +287,21 @@ When the run is on the **prompt-relay transport** (§7), the park routine change
  | `needs_human_label` | string | `needs-human` | Fallback label applied when `needs_human_state` doesn't exist (and always on GitHub). |
  | `merge_owner` | string | `self` | Who owns merging the PR: `self` merges here, `reeve` hands off to an external merge gate instead of merging. |
  | `merge_handoff_state` | string | `Awaiting Merge` | Tracker state a handed-off ticket moves to when `merge_owner: reeve`. |
@@ -674,6 +715,7 @@
  | `max_feedback_passes` | int | `3` | Cap on the `pr-feedback` loop (orchestrator Step 4) before parking. |
 -| `max_review_fix_passes` | int | `3` | Cap on the ticket-review fix loop (orchestrator Step 3) before parking. |
 +| `max_review_fix_passes` | int | `3` | Cap on the ticket-review fix loop (orchestrator Step 3) before parking. Visual fix passes (Step 2b) do not count against it; `visual_round`, at most 3, bounds them. |
++| `finding_policy` | `fix-now` \| `limited` | `fix-now` | Which review findings the run fixes in its own PR and which it files as follow-ups (§11). `limited` fixes only CRITICAL findings and missing AC, the behavior before 3.33.0. |
  | `max_validate_attempts` | int | `2` | Cap on local `/ccmagic:validate` fix attempts (orchestrator Step 4b) before parking. |
  | `ci_timeout_minutes` | int | `30` | Max minutes to wait for CI to settle (orchestrator Step 4c) before parking on timeout; quantized up to whole 10-minute watch cycles (`CYCLES = ceil(minutes / 10)`). |
  | `ci_poll_interval_seconds` | int | `60` | Interval passed to `gh pr checks --watch` during the CI wait (orchestrator Step 4c); when the Checks API is unreadable (fine-grained PAT 403), the wait falls back to the Actions/Status APIs (Step 4c item 5) and this interval no longer applies. |
@@ -688,7 +730,7 @@
  
  **Where keys are read — precedence (highest first):**
  
-@@ -234,8 +309,12 @@ A project file overrides the user file, which overrides the built-in default. Th
+@@ -234,8 +316,12 @@ A project file overrides the user file, which overrides the built-in default. Th
  
  - **Autonomous is additive.** Interactive behavior is never changed; every autonomous default is gated behind the signal above.
  - **Every decision is recorded** in the PR body/comments and/or a ticket comment, so an unattended run leaves an audit trail.
@@ -702,7 +744,7 @@
  
  ## 7. Prompt-relay transport
  
-@@ -266,7 +345,7 @@ Each tracker-I/O step in the lifecycle skills carries a one-line "in prompt-rela
+@@ -266,7 +352,7 @@ Each tracker-I/O step in the lifecycle skills carries a one-line "in prompt-rela
  | `set_state(In Review \| Done \| needs_human)` | No-op at the API level; report the intended state via the handshake's `requested_state:` field (§3), and the orchestrator emits `Requested state: {X}` as an intent line in the final message. The harness lifecycle / tracker automation owns the actual move. Never a failure or a park trigger. |
  | `comment(ticket, body)` | **Skip.** No accumulation machinery — the PR carries the detailed audit trail via `gh`, and the orchestrator's single Step 6 summary is the only Linear-facing message. |
  | `link_pr(url)` | Include the PR URL in the final summary. Linear's GitHub integration auto-links the PR via the issue-id branch name anyway; there is no attachment API. |
@@ -711,7 +753,7 @@
  
  ### Final message
  
-@@ -295,7 +374,7 @@ In an **orchestrated** run (the grounding block carries `orchestrator: auto-tick
+@@ -295,7 +381,7 @@ In an **orchestrated** run (the grounding block carries `orchestrator: auto-tick
  | `set_state(In Review \| Done \| merge_handoff_state)` | Report it in the handshake's `requested_state:`. | Applies it after the step returns (mcp), or relays it as `Requested state:` (prompt-relay). |
  | `comment(ticket, body)` | Skip. Put anything the ticket should carry (for example finish-ticket's closing or hand-off comment) in the step's final report. | Posts its run summary to the ticket in Step 6 (mcp). |
  | `link_pr(url)` | Skip; the PR URL is in the handshake's `reason` (work-ticket). | Links the PR to the ticket after the work step (mcp). |
@@ -720,7 +762,7 @@
  
  Needs-human parking is already the orchestrator's (§4). Comments on the PR (`gh pr comment`, `ccm-post-review`, `ccm-pr-reply`) are not tracker writes and stay in the steps. A sub-skill invoked without a grounding block (interactive or standalone autonomous) keeps its full tracker behavior; this section changes nothing there.
  
-@@ -309,3 +388,13 @@ This applies wherever an autonomous run fixes a finding: the work step's fix pas
+@@ -309,3 +395,51 @@ This applies wherever an autonomous run fixes a finding: the work step's fix pas
  4. **Do not push a fix that fails.** If any verifier input or corpus input still breaks the invariant, keep fixing within the pass. If the fix cannot be made to pass, do not commit or push it as fixed: the fix pass emits `needs-human` and the orchestrator route-and-stops (§4) without running the push step, and `pr-feedback` does not reply `fixed` and emits `needs-human`. Either way the reason names the finding and the first failing input, written in its escaped form (as in `reproduction:`) so the handshake `reason:` stays on one line.
  
  When a finding carries no inputs, derive the invariant and inputs from its detail, and name both in the commit body (on a fix pass, in `commit_notes:`). This section changes nothing for other findings.
@@ -734,6 +776,44 @@
 +- **On a build whose acceptance directory exists** (the `find` mode of `ccm-acceptance` reports `applies: true`), the work step deletes the marker, runs the acceptance tests, and never edits them; a test that cannot pass without a change to it is a `needs-human` whose `reason` names the test. The review step treats the marker's deletion as in scope and any change under the tests' or the marker's directory as a CRITICAL finding, and a fix pass never changes an acceptance test: a finding that asks for one is a `needs-human` naming it.
 +
 +Reeve's gate parks a tests PR that changes anything outside the directory and the marker, and a build PR that changes the tests or keeps its marker (`acceptance-mismatch`). These rules keep a run from reaching that park.
++
++## 11. Finding policy
++
++`finding_policy` (§5) decides which review findings a run fixes in its own PR and which become follow-ups. The intent is to fix real defects in the PR's own code now, not to block on every suggestion. The orchestrator copies it into every grounding block (§2) as exactly `fix-now` or `limited`; a standalone skill reads `config.finding_policy` from `ccm-context`. `ccm-context` compares the configured value case-insensitively (`Limited` is `limited`) and reads any other value as `fix-now`; its `config_normalized` output then holds the value as written, and the orchestrator's run summary adds the line "finding_policy `{value as written}` read as `{value used}`" under "Key autonomous decisions".
++
++**`limited`** is the behavior before 3.33.0, unchanged. Only introduced CRITICAL findings and fixable missing-AC items are fixed in the PR. Every other finding, and every optional item from a `clean` review, goes to `follow_ups:`, and the orchestrator's Step 6 files each one unless it is a duplicate or too minor.
++
++**`fix-now`** (the default) has the PR fix the defects it introduced. Besides CRITICAL findings and fixable missing-AC items, these are `[fix-now]` items, at any severity:
++
++- a defect (the code, a test, or a config does something wrong or misses a safeguard) on a line the PR added or changed (`pre_existing: false`) or in code the PR added;
++- a missing test for code the PR added;
++- an error in a doc or spec the PR added or changed: a wrong statement, a stale example, a spec that disagrees with the code.
++
++A suggestion is never a `[fix-now]` item: a style or naming preference, an optional refactor, an equally valid alternative, a "consider ...", or an idea for later work. Every INFO item of a QUICK report, and every Low item of a DEEP report that is a suggestion rather than a defect, is one. It goes to `follow_ups:` starting with `optional:` and is never filed: the orchestrator's Step 6 drops it with the reason `optional suggestion: {why}`, so it still appears in the run record.
++
++A `[fix-now]` item becomes a follow-up instead only for one of these reasons, and the item starts with its kind:
++
++- `pre-existing:` the finding is on lines the PR did not touch (`pre_existing: true`);
++- `out of scope:` the fix is work outside the ticket's scope; name what the ticket does not cover;
++- `needs a decision:` the fix needs an owner to choose between options;
++- `too large:` the fix is too large for this PR; say what makes it large (the files or modules it would touch, a migration, a redesign);
++- `too late: found on the last feedback pass` (below).
++
++**The review verdict under `fix-now`.** `review-ticket` returns `fixable-findings` only when at least one `[fix-now]` item, CRITICAL finding, or fixable missing-AC item is left to fix, and `clean` otherwise, optional items included. It lists each `[fix-now]` item in its report in full, as it lists a CRITICAL finding (id, severity, file and line, detail, suggestion, and `systemic:` and **Reproduction** when present), with `[fix-now]` at the start of its title, so the fix pass can act on it. Each of its `follow_ups:` items starts with one of the kinds above.
++
++**Convergence on a re-review.** On a re-review (`review_pass:` 2 or more), a net-new finding on lines changed since the head the previous report read (what the fix pass or feedback pass itself changed) is a `[fix-now]` item only at Medium or above (Critical, High, or Medium in a DEEP report; CRITICAL or WARNING in a QUICK one). Below that it is `optional:`. A finding from an earlier report that is still not fixed keeps the status it had.
++
++**The last feedback pass.** The orchestrator's Step 4f sends `last_feedback_pass: true` to the late-push re-review on its last feedback pass, when a fix pushed now could get no CI run or bot review. That review lists each `[fix-now]` item in `follow_ups:` as `too late: found on the last feedback pass: {item}` instead of for a fix, and returns `fixable-findings` only for a CRITICAL finding or a missing-AC item, which still parks the run. Step 6 files the `too late:` items like any other follow-up.
++
++**The fix loop.** The orchestrator copies every item the review listed for a fix into `findings_to_fix:`, keeping the `[fix-now]` mark (§2). `max_review_fix_passes` still bounds the loop: passes used up with the review still `fixable-findings` is a route-and-stop, as under `limited`.
++
++**Declining an item.** The fix pass may decline an item marked `[fix-now]`, never a CRITICAL finding or a missing-AC item, for one of four reasons: `out of scope`, `needs a decision`, `too large: {what makes it large}`, or `not a defect: {why}`. It reports the item in `applied_findings:` as `- {id/title}: {file}; declined: {kind}: {why}` (§3) and in its `follow_ups:` as `declined: {kind}: {id/title} at {file}:{line}: {why}`, so no item is dropped without a reason. A `declined:` line for an item not marked `[fix-now]` is a failed pass: the orchestrator route-and-stops. The re-review receives the declined lines in `previous_findings:`. When the reason holds, it does not list the item for a fix again and does not repeat it in `follow_ups:`; when it does not hold, it lists the item for a fix again and says why the reason does not hold. When every item a fix pass was sent carried `[fix-now]`, it declined all of them, and it changed no files, the orchestrator skips the fix-pass git check's "changed no files" park and the push, and goes on to the re-review.
++
++**Declined items at Step 6.** Step 6 files a declined item of the first three kinds like any other follow-up, and drops a `not a defect` one with the reason `declined: not a defect: {why}`. When a re-review rejected a decline and a later fix pass fixed the item (its `applied_findings:` line has no `declined:`), the earlier `declined:` follow-up is not filed: its reason is `fixed later in this run: pass {n}`.
++
++**Standalone runs.** A standalone autonomous `work-ticket` or `pr-feedback` fixes a `fixable-findings` review in the loop of `skills/work-ticket/review-head.md`, which follows the same rules: a `[fix-now]` item may be declined with one of the four reasons, never a CRITICAL finding or a missing-AC item, and the next review receives the declines in `previous_findings:`. A declined item is reported as a follow-up the way that skill reports others. A pass that only declined items and changed no files pushes nothing and reviews the same head again.
++
++**PR feedback.** Under `fix-now`, `pr-feedback` defers a valid comment only for one of the first four follow-up kinds above, and treats a valid comment about a defect on lines the PR touched or code it added, a missing test for that code, or a doc or spec error the PR introduced as address-now. A suggestion it does not take is declined or deferred as before. Under `limited` it is unchanged.
 ### skills/codex-review/SKILL.md
 @@ -143,7 +143,7 @@ For >50 files, focus Codex/Gemini on Tier 1+2 only.
  
@@ -961,6 +1041,15 @@
     - Project conventions
     - Branch type (feature/hotfix/release)
 ### skills/pr-feedback/SKILL.md
+@@ -96,7 +96,7 @@ After verification, each comment gets one of:
+ | Verdict | Meaning |
+ |---------|---------|
+ | **address-now** | Valid, fix in this PR |
+-| **defer** | Valid but out of scope — would touch unrelated files, needs design discussion, or requires benchmarking |
++| **defer** | Valid but out of scope: would touch unrelated files, needs design discussion, or requires benchmarking. In autonomous mode under `finding_policy: fix-now`, only for a contract §11 follow-up kind (below) |
+ | **decline** | Invalid — already handled, based on misunderstanding, contradicts conventions, or would make code worse |
+ | **respond** | No code change needed — answer the reviewer's question |
+ 
 @@ -205,8 +205,9 @@ After presenting the plan, suggest validation steps:
  > 1. `/ccmagic:validate` — Run pre-commit checks to catch regressions
  > 2. `/ccmagic:test` — Run tests to verify fixes don't break existing behavior
@@ -972,7 +1061,12 @@
  
  ## Autonomous mode
  
-@@ -233,7 +234,7 @@ Run Steps 1–5 exactly as written (load conventions, fetch threads, classify, v
+@@ -229,11 +230,11 @@ Absent all three, run the interactive plan-only path exactly as documented above
+ Run Steps 1–5 exactly as written (load conventions, fetch threads, classify, verify, detect conflicts, group). Then, instead of building a plan and stopping (Steps 6–7), do these in order:
+ 
+ 1. **address-now** → apply the fix with `Edit`, grouped by file per Steps 5–6. For a thread that reports a security issue, or one whose correctness depends on an invariant over untrusted input, follow contract §9 (`skills/auto-ticket/autonomous-contract.md`) before the push: run the reviewer's triggering inputs and any fuzzed or enumerated corpus against the fix within the scratch-program limits (`timeout -k 5 60`, or `gtimeout -k 5 60` on macOS), and add a property or parameterized test stating the invariant. A fix that still fails those inputs is not pushed or replied to as `fixed`; emit `needs-human` naming the thread and the first failing input.
+-2. **defer / out-of-scope** → file **one follow-up ticket per item** in the active tracker (Linear via `mcp__*Linear*__save_issue`, GitHub via `gh issue create`, JIRA via the Atlassian MCP) and record its ID in `follow_ups`. **Under prompt-relay or when orchestrated** (contract §7 `file_followup`, §8): do not file a ticket; record a short description of the item in `follow_ups` (contract §3's handshake accepts "ticket ids or short descriptions"); the reply in step 4 uses `--ticket requested`. The orchestrator files these, or lists them with a reason, in its final summary.
++2. **defer / out-of-scope** → under `finding_policy: fix-now` (the grounding block's `finding_policy:` line, else `config.finding_policy` from `ccm-context`, default `fix-now`; contract §11), defer a valid comment only when it is on lines the PR did not touch (`pre-existing:`), its fix is outside the ticket's scope (`out of scope:`), needs an owner's decision (`needs a decision:`), or is too large for this PR (`too large: {what makes it large}:`), and start the `follow_ups` item with that kind; a valid comment on lines the PR touched or code it added, a missing test for that code, or a doc or spec error the PR introduced is **address-now** (step 1). Under `limited`, defer as the verdict table says. Then file **one follow-up ticket per item** in the active tracker (Linear via `mcp__*Linear*__save_issue`, GitHub via `gh issue create`, JIRA via the Atlassian MCP) and record its ID in `follow_ups`. **Under prompt-relay or when orchestrated** (contract §7 `file_followup`, §8): do not file a ticket; record a short description of the item in `follow_ups` (contract §3's handshake accepts "ticket ids or short descriptions"); the reply in step 4 uses `--ticket requested`. The orchestrator files these, or lists them with a reason, in its final summary.
  3. **Push**: invoke `/ccmagic:push` with the autonomous grounding block prepended (it commits the grouped fixes and pushes; if push returns `needs-human`, propagate that and skip step 4). Replies come after the push because a `fixed` reply must cite a pushed commit.
  4. **Reply on every triaged thread with `ccm-pr-reply`**, using the response templates in `${CLAUDE_SKILL_DIR}/triage-guide.md` for the body. The script appends the disposition marker that `ccm-pr-threads` reads, replies to the thread's root comment, and resolves the thread for `fixed`:
     ```bash
@@ -1076,17 +1170,18 @@
  The drift section is informational — it does not block. But it gives the user a clear pre-merge signal for whether the work matches the ticket.
  
  In autonomous mode the posted report ends with the fenced handshake from *Verdict → handshake mapping* below, after the full code review report; see *Report posting* under Autonomous mode.
-@@ -234,7 +238,9 @@ Absent all three, run the interactive path exactly as documented above. Also rea
+@@ -234,7 +238,10 @@ Absent all three, run the interactive path exactly as documented above. Also rea
  - **Step 7 (Drift handling):** apply rules instead of asking:
    - **Out-of-scope changes** stay, but flag each one — leave the out-of-scope table populated and post a PR comment listing them — unless this pass's report is being posted as a PR comment (the *Report posting* rule below): a full report carries the out-of-scope table itself, and a delta report carries net-new out-of-scope items plus the reference to the prior report's table; either way, don't post both. Do not revert.
    - **Missing AC** → treat as *not-done*: `fixable-findings` if the caller can close it in-scope; `needs-human` if it can't.
 +  - A visual criterion (one that asks for a screenshot or names a visible UI state) is not missing AC when the code implements what it describes; auto-ticket's visual check or UAT checklist covers the looking. Report it as missing only when the code does not implement it.
    - **CRITICAL findings** from `/ccmagic:review` must be fixed before proceeding → return them under `fixable-findings` (the caller fixes and re-reviews). A CRITICAL finding that needs human judgment → `needs-human`.
++  - **Findings below Critical** follow `finding_policy` (contract §11): the grounding block's `finding_policy:` line, else `config.finding_policy` from Step 0's `ccm-context`, default `fix-now`. Under `fix-now`, each of these is a `[fix-now]` item, at any severity: a defect on a line the change added or changed or in code it added, a missing test for code the change added, and an error in a doc or spec the change added or changed. A suggestion (style, naming, an optional refactor, an equally valid alternative, a "consider ..."), which includes every QUICK INFO item and every DEEP Low item that is not a defect, is never a `[fix-now]` item: it goes in `follow_ups:` starting with `optional:`. List each `[fix-now]` item in the report in full, as a CRITICAL finding is listed (id, severity, `file:line`, detail, suggestion, and `systemic:` and **Reproduction** when present), with `[fix-now]` at the start of its title, and return `fixable-findings`. A `[fix-now]` item goes in `follow_ups:` instead only when its fix is out of scope (`out of scope: ...`), needs an owner's decision (`needs a decision: ...`), or is too large for this PR (`too large: {what makes it large}: ...`); a pre-existing finding (next bullet) starts with `pre-existing:`, so every `follow_ups:` item names its kind. On a re-review (`review_pass:` 2 or more), a net-new finding on lines changed since the head the previous report read is a `[fix-now]` item only at Medium or above (CRITICAL or WARNING in QUICK), and `optional:` below that; a finding from an earlier report that is still not fixed keeps its status. With `last_feedback_pass: true` in the grounding block, list each `[fix-now]` item in `follow_ups:` as `too late: found on the last feedback pass: {item}` instead of for a fix, so only a CRITICAL finding or a missing-AC item makes the verdict `fixable-findings`. A `previous_findings:` line marked `declined: {kind}: {why}` is an item the fix pass declined: when the reason holds, do not list it for a fix again or repeat it in `follow_ups:`; when it does not, list it for a fix again and say why the reason does not hold. Under `limited`, findings below Critical do not change the verdict and go in `follow_ups:` as before.
 +  - **Pre-existing findings** (`pre_existing: true`, on lines this change did not add or modify) never make the verdict `fixable-findings` or `needs-human` and are never listed for a fix. Put them under `follow_ups:`, one entry per `systemic:` group (a finding without `systemic:` is its own group), naming the file, line, and issue. The exception is a pre-existing Critical security finding: it still blocks, since merging ships it again, but it is never sent for a fix. The verdict is `needs-human`, and `reason` names the finding (`pre-existing Critical security: {file}:{line} {issue}`).
  - **Report posting:** if a PR exists for the branch, post the Step 6 combined report (or the delta report on re-review passes) as a PR comment. Every posted report, full or delta, begins with the `# Ticket-Grounded Review: {TICKET-ID}` heading line with no preamble before it, and in autonomous mode ends with the handshake shown under *Verdict → handshake mapping*: the same keys in the same order, the actual verdict filled into `status:`, inside a code fence, as the last thing in the comment body (an external merge gate selects the comment by that heading and reads the handshake block that ends it; a fenced block is the rendering it reads without ambiguity); with no PR (e.g. a standalone pre-PR review), skip — the report in your output is the artifact.
  
    Post it with `ccm-post-review`, never with `gh pr comment` directly. It reads the report on stdin, checks the heading and the fenced handshake (including that `head:` is the checkout's HEAD), and only then posts. Pass the PR number from the Step 0 `ccm-context` output (`pr.number`), or omit it to use the current branch's PR:
-@@ -248,7 +254,7 @@ Absent all three, run the interactive path exactly as documented above. Also rea
+@@ -248,7 +255,7 @@ Absent all three, run the interactive path exactly as documented above. Also rea
    - **0:** posted; the JSON has the comment `url`.
    - **1:** refused, nothing posted. `problems` lists what is wrong with the report's format. Fix the report and run it again; do not post it any other way.
    - **3:** the post itself failed (HEAD unreadable or not a 40-character SHA, no PR for the branch, GitHub error). Say so in your output and continue. A later delta pass then leans on the grounding block's `previous_findings:` alone (the prior-comment reference is a convenience, not a dependency).
@@ -1095,19 +1190,25 @@
  
  ### Verdict → handshake mapping
  
-@@ -263,9 +269,9 @@ follow_ups: [<any tickets or deferrals noted>]
+@@ -263,9 +270,9 @@ follow_ups: [<any tickets or deferrals noted>]
  
  `head:` names the commit the review read, so an external merge gate can accept the verdict only for a PR whose head is that commit (Reeve parks any other head as `review-not-clean`). Write it on every pass, every verdict, and every transport (mcp and prompt-relay), in the posted report and in the handshake you return: all 40 lowercase hex characters, at the start of its line, with nothing after the SHA. Never a short SHA or a placeholder. `ccm-post-review` refuses a report whose `head:` is missing or is not the checkout's HEAD, and its refusal names the SHA to use.
  
 -- **clean** — no CRITICAL findings and no missing AC (out-of-scope items, if any, are flagged only).
 -- **fixable-findings** — one or more CRITICAL findings and/or missing-AC items that are mechanically fixable in-scope. **List them** in the report so the caller can address them.
 -- **needs-human** — a finding or missing AC needs human judgment or can't be closed in-scope; `reason` names it. If top-level, route-and-stop (park to `needs_human_state`, or `needs_human_label` if that state doesn't exist — on GitHub create the label first if missing; comment on the PR + ticket) before emitting the handshake. **Under prompt-relay** (contract §7), that top-level park applies contract §4's *Under the prompt-relay transport* adjustments — no state move or label, parked note to the PR only, emitted (with `Requested state: {needs_human_state}`) wrapped in the §7 final-message delimiters as your final output.
-+- **clean** — no CRITICAL findings and no missing AC (out-of-scope items, if any, are flagged only). Pre-existing findings do not count; they go in `follow_ups:` (a pre-existing Critical security finding makes the verdict `needs-human` instead).
-+- **fixable-findings** — one or more introduced CRITICAL findings and/or missing-AC items that are mechanically fixable in-scope. **List them** in the report so the caller can address them.
++- **clean**: no CRITICAL findings, no missing AC, and under `finding_policy: fix-now` no `[fix-now]` item left to fix; `optional:` items never count (out-of-scope items, if any, are flagged only). Pre-existing findings do not count; they go in `follow_ups:` (a pre-existing Critical security finding makes the verdict `needs-human` instead).
++- **fixable-findings**: one or more introduced CRITICAL findings and/or missing-AC items that are mechanically fixable in-scope, or under `finding_policy: fix-now` at least one `[fix-now]` item (a defect the change introduced, a missing test for code it added, or a doc or spec error it introduced), even with no CRITICAL finding and no missing AC. Suggestions alone never make it `fixable-findings`. **List them** in the report so the caller can address them.
 +- **needs-human** — a finding or missing AC needs human judgment or can't be closed in-scope, or a pre-existing Critical security finding was found; `reason` names it. If top-level, route-and-stop (park to `needs_human_state`, or `needs_human_label` if that state doesn't exist — on GitHub create the label first if missing; comment on the PR + ticket) before emitting the handshake. **Under prompt-relay** (contract §7), that top-level park applies contract §4's *Under the prompt-relay transport* adjustments — no state move or label, parked note to the PR only, emitted (with `Requested state: {needs_human_state}`) wrapped in the §7 final-message delimiters as your final output.
  
  ---
  
+@@ -280,4 +287,5 @@ follow_ups: [<any tickets or deferrals noted>]
+ | /ccmagic:review fails | Surface the error. Do not silently retry. |
+ | User disputes drift classification | Mark the drift item as "user-acknowledged" in the report. Do not silently drop. |
+ | Autonomous: CRITICAL findings or fixable missing AC | Emit `fixable-findings` with the list — the caller addresses and re-reviews. |
++| Autonomous, `finding_policy: fix-now`: only defects below Critical on lines the change touched, missing tests for code it added, or doc or spec errors it introduced | Emit `fixable-findings` with each marked `[fix-now]`, not `clean` (contract §11). Suggestions alone are `optional:` follow-ups and the verdict stays `clean`. |
+ | Autonomous: finding/AC needs human judgment or can't be closed in-scope | Emit `needs-human`; route-and-stop if top-level, else hand the verdict to the parent. |
 ### skills/review/SKILL.md
 @@ -1,9 +1,9 @@
  ---
@@ -1515,7 +1616,7 @@
  4. **Architecture** — propose a brief implementation plan before writing code; pause for confirmation on non-trivial designs.
  5. **Implementation** — write the code following `context/conventions.md`.
 -6. **Review** — invoke `/ccmagic:review-ticket` so the review is grounded in the ticket scope. Address CRITICAL findings.
-+6. **Review** — invoke `/ccmagic:review-ticket` so the review is grounded in the ticket scope. Address CRITICAL findings. Note the commit the review read (`git rev-parse HEAD`); a fix after it gets a second review at Step 7's review head check.
++6. **Review**: invoke `/ccmagic:review-ticket` so the review is grounded in the ticket scope. Address CRITICAL findings and, under `finding_policy: fix-now`, `[fix-now]` items, or decline a `[fix-now]` item with a reason (contract §11). Note the commit the review read (`git rev-parse HEAD`); a fix after it gets a second review at Step 7's review head check.
  
  > If you want the multi-agent feature workflow (parallel codebase exploration, architecture review), consider `/ccmagic:research` for the exploration phase and `/ccmagic:codex-review` for the review phase.
  
@@ -1558,7 +1659,7 @@
  
  ---
  
-@@ -330,21 +340,24 @@ Also read these keys from `.claude/ccmagic.local.md`: `needs_human_state:`, `nee
+@@ -330,22 +340,25 @@ Also read these keys from `.claude/ccmagic.local.md`: `needs_human_state:`, `nee
    - If a **material** implementation choice would be a guess — the ticket is underspecified, or ambiguous acceptance criteria change the approach — stop with `needs-human` (the `reason` names the specific decision needed).
    - If only minor/cosmetic unknowns remain, pick the reasonable option and note the choice in the PR body.
    - Record the implementation/architecture plan as a **PR comment** after the PR is created (Step 7) instead of pausing for confirmation.
@@ -1566,7 +1667,8 @@
 +- **Step 6 (Validate scope):** a missing acceptance criterion means **not done**: keep working to close it. Never take the interactive "commit with gaps noted" option and never treat a partial as shippable. If a gap genuinely cannot be closed within the ticket's scope, stop with `needs-human` (the `reason` lists the unmet AC). A criterion that only an out-of-scope change could meet fully is not such a gap: meet it as far as the ticket's change can and report the rest, as *A criterion that needs an out-of-scope change* above says.
 +  A visual criterion (one that asks for a screenshot or names a visible UI state: a page, a layout, a mode or element shown on screen) is not a gap this step can close by looking: implement what it describes, and leave the looking to auto-ticket's visual check or its UAT checklist. A visual criterion is never a `needs-human` reason by itself.
  - **Step 7 (PR confirmation):** create the PR without pausing.
- - **Sub-skills:** when invoking `/ccmagic:review`, `/ccmagic:review-ticket`, `/ccmagic:debug`, or `/ccmagic:push`, prepend the same autonomous grounding block so they don't pause either. Address CRITICAL review findings before proceeding; if a CRITICAL finding can't be resolved in-scope → `needs-human`.
+-- **Sub-skills:** when invoking `/ccmagic:review`, `/ccmagic:review-ticket`, `/ccmagic:debug`, or `/ccmagic:push`, prepend the same autonomous grounding block so they don't pause either. Address CRITICAL review findings before proceeding; if a CRITICAL finding can't be resolved in-scope → `needs-human`.
++- **Sub-skills:** when invoking `/ccmagic:review`, `/ccmagic:review-ticket`, `/ccmagic:debug`, or `/ccmagic:push`, prepend the same autonomous grounding block so they don't pause either. Address CRITICAL review findings, and under `finding_policy: fix-now` `[fix-now]` items, before proceeding; if a CRITICAL finding can't be resolved in-scope → `needs-human`, while a `[fix-now]` item that can't is declined with a reason (contract §11, `review-head.md` step 4) and reported as a follow-up.
  
  ### Fix pass (orchestrated)
  
@@ -1574,15 +1676,18 @@
 +When the grounding block carries `fix_pass:`, `/ccmagic:auto-ticket` is sending back findings on the work already in the PR (contract §2, *Fix passes*): review findings from its Step 3 (`fix_source: review`), unmet visual criteria from its Step 2b (`fix_source: visual`), failed local checks from its Step 4b (`fix_source: validate`), or the conflicts of a merge of the base into the branch from its Step 0b or 4c (`fix_source: conflict`, which follows `${CLAUDE_SKILL_DIR}/base-conflict.md` in place of items 1 to 3 and 5 below), listed in the `findings_to_fix:` section. Do not re-implement the ticket. Read the ticket from `ticket_content:` for scope, skip Steps 2 to 4 (no classification; stay on the current branch, the PR's head, and create or switch no branch), and in place of Steps 5 to 8:
  
 -1. **Apply every listed item, and only those.** For a review finding, apply its fix; for a missing-AC item, close the gap. For a validate failure, fix the cause of the failing check; never disable, skip, or loosen a check or test to make it pass. Change nothing the items don't need.
-+1. **Apply every listed item, and only those.** For a review finding, apply its fix; for a missing-AC item, close the gap. For a validate failure, fix the cause of the failing check; never disable, skip, or loosen a check or test to make it pass. For a visual item (`fix_source: visual`), Read the screenshot at the item's path and change the UI so the criterion holds; an item with id `harness` is a build or startup failure caused by this change, so fix its cause. Change nothing the items don't need.
++1. **Apply every listed item, and only those.** For a review finding, apply its fix, or for an item marked `[fix-now]` (contract §11) decline it when its fix is out of scope, needs an owner's decision, is too large for this PR (say what makes it large), or it is not a defect, reporting it as item 6 says and in `follow_ups:` as `declined: {kind}: {id/title} at {file}:{line}: {why}`; never decline a CRITICAL finding or a missing-AC item; for a missing-AC item, close the gap. For a validate failure, fix the cause of the failing check; never disable, skip, or loosen a check or test to make it pass. For a visual item (`fix_source: visual`), Read the screenshot at the item's path and change the UI so the criterion holds; an item with id `harness` is a build or startup failure caused by this change, so fix its cause. Change nothing the items don't need.
  2. **Fix a `systemic:` finding as a class.** Apply the fix to every enumerated instance, then re-run the enumeration search yourself, across every mechanism that could carry the pattern and not only the syntax of the reported instance, to catch stragglers. Never point-fix only the reported line.
  3. **Apply contract §9 to a security finding**, or to any finding whose correctness depends on an invariant over untrusted input: run the verifier's triggering inputs (the finding's **Reproduction**) against the fix, rerun any fuzzed or enumerated corpus within the scratch-program limits (`timeout -k 5 60`, or `gtimeout -k 5 60` on macOS; the smallest corpus that shows the behavior), and add a property or parameterized test stating the invariant. If the fix still fails any of those inputs, keep fixing within the pass; if it cannot be made to pass, stop with `needs-human` (the `reason` names the finding and the first failing input, escaped as in `reproduction:`).
  4. **Run the narrowest tests that cover the changes** (see *Build and test runs*), plus the invariant tests from item 3.
  5. **Leave the changes uncommitted.** No `git add`, `git commit`, `git push`, or `gh pr` command: the orchestrator's push step commits and pushes the pass, and only after a `done`.
- 6. **Report** an `applied_findings:` section (one line per listed item, `- {id/title}: {file}`, with `; invariant test: {test file and name}` for an item fixed under §9) and, when there is something for the commit body (a §9 corpus sampled down, an invariant derived from a finding with no inputs), a `commit_notes:` section with lines of the form `- {file}: {note}`, naming the repository file the note concerns (for a §9 note, the invariant test), both `~~~`-fenced, just before the handshake (contract §3).
- 
-+On a tests ticket or a build with acceptance tests, a fix pass also follows `${CLAUDE_SKILL_DIR}/acceptance.md` and runs its `ccm-acceptance` check before it reports `done`.
+-6. **Report** an `applied_findings:` section (one line per listed item, `- {id/title}: {file}`, with `; invariant test: {test file and name}` for an item fixed under §9) and, when there is something for the commit body (a §9 corpus sampled down, an invariant derived from a finding with no inputs), a `commit_notes:` section with lines of the form `- {file}: {note}`, naming the repository file the note concerns (for a §9 note, the invariant test), both `~~~`-fenced, just before the handshake (contract §3).
++6. **Report** an `applied_findings:` section (one line per listed item, `- {id/title}: {file}`, with `; invariant test: {test file and name}` for an item fixed under §9, or `; declined: {kind}: {why}` for a `[fix-now]` item declined under item 1) and, when there is something for the commit body (a §9 corpus sampled down, an invariant derived from a finding with no inputs), a `commit_notes:` section with lines of the form `- {file}: {note}`, naming the repository file the note concerns (for a §9 note, the invariant test), both `~~~`-fenced, just before the handshake (contract §3).
 +
- An item that cannot be fixed within the ticket's scope → `needs-human` naming it. The handshake on a fix pass has no `requested_state:`:
++On a tests ticket or a build with acceptance tests, a fix pass also follows `${CLAUDE_SKILL_DIR}/acceptance.md` and runs its `ccm-acceptance` check before it reports `done`.
+ 
+-An item that cannot be fixed within the ticket's scope → `needs-human` naming it. The handshake on a fix pass has no `requested_state:`:
++An item that cannot be fixed within the ticket's scope → `needs-human` naming it (an item marked `[fix-now]` is declined instead, item 1). The handshake on a fix pass has no `requested_state:`:
  
  ```
+ status: done | needs-human
