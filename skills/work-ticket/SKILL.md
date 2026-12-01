@@ -231,7 +231,7 @@ Implement the feature inline in this session, following these phases:
 3. **Clarifying questions** — ask the user about any underspecified details. Do not guess.
 4. **Architecture** — propose a brief implementation plan before writing code; pause for confirmation on non-trivial designs.
 5. **Implementation** — write the code following `context/conventions.md`.
-6. **Review** — invoke `/ccmagic:review-ticket` so the review is grounded in the ticket scope. Address CRITICAL findings. Note the commit the review read (`git rev-parse HEAD`); a fix after it gets a second review at Step 7's review head check.
+6. **Review**: invoke `/ccmagic:review-ticket` so the review is grounded in the ticket scope. Address CRITICAL findings and, under `finding_policy: fix-now`, `[fix-now]` items, or decline a `[fix-now]` item with a reason (contract §11). Note the commit the review read (`git rev-parse HEAD`); a fix after it gets a second review at Step 7's review head check.
 
 > If you want the multi-agent feature workflow (parallel codebase exploration, architecture review), consider `/ccmagic:research` for the exploration phase and `/ccmagic:codex-review` for the review phase.
 
@@ -407,7 +407,7 @@ Also read these keys from `.claude/ccmagic.local.md`: `needs_human_state:`, `nee
 - **Step 6 (Validate scope):** a missing acceptance criterion means **not done**: keep working to close it. Never take the interactive "commit with gaps noted" option and never treat a partial as shippable. If a gap genuinely cannot be closed within the ticket's scope, stop with `needs-human` (the `reason` lists the unmet AC). A criterion that only an out-of-scope change could meet fully is not such a gap: meet it as far as the ticket's change can and report the rest, as *A criterion that needs an out-of-scope change* above says.
   A visual criterion (one that asks for a screenshot or names a visible UI state: a page, a layout, a mode or element shown on screen) is not a gap this step can close by looking: implement what it describes, and leave the looking to auto-ticket's visual check or its UAT checklist. A visual criterion is never a `needs-human` reason by itself.
 - **Step 7 (PR confirmation):** create the PR without pausing.
-- **Sub-skills:** when invoking `/ccmagic:review`, `/ccmagic:review-ticket`, `/ccmagic:debug`, or `/ccmagic:push`, prepend the same autonomous grounding block so they don't pause either. Address CRITICAL review findings before proceeding; if a CRITICAL finding can't be resolved in-scope → `needs-human`.
+- **Sub-skills:** when invoking `/ccmagic:review`, `/ccmagic:review-ticket`, `/ccmagic:debug`, or `/ccmagic:push`, prepend the same autonomous grounding block so they don't pause either. Address CRITICAL review findings, and under `finding_policy: fix-now` `[fix-now]` items, before proceeding; if a CRITICAL finding can't be resolved in-scope → `needs-human`, while a `[fix-now]` item that can't is declined with a reason (contract §11, `review-head.md` step 4) and reported as a follow-up.
 
 ### Fix pass (orchestrated)
 

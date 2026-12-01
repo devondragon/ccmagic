@@ -4188,9 +4188,24 @@ skills_call_scripts_by_plugin_path() {
 context_finding_policy_default_fix_now() {
   run "$BIN/ccm-context" --offline
   check "$(jqval .config.finding_policy)" "fix-now"
+  check "$(jq -c .config_normalized <<<"$OUT")" "{}"
   config 'finding_policy: limited'
   run "$BIN/ccm-context" --offline
-  check "$(jqval .config.finding_policy)" "limited"
+  check "$(jqval .config.finding_policy),$(jq -c .config_normalized <<<"$OUT")" "limited,{}"
+}
+
+# Review item 6: case-insensitive, and any other value is fix-now, with the
+# value as written kept for the run summary.
+context_finding_policy_normalized() {
+  config 'finding_policy: Limited'
+  run "$BIN/ccm-context" --offline
+  check "$(jqval .config.finding_policy),$(jqval .config_normalized.finding_policy)" "limited,Limited"
+  config 'finding_policy: strict'
+  run "$BIN/ccm-context" --offline
+  check "$(jqval .config.finding_policy),$(jqval .config_normalized.finding_policy)" "fix-now,strict"
+  config 'finding_policy: FIX-NOW'
+  run "$BIN/ccm-context" --offline
+  check "$(jqval .config.finding_policy),$(jqval .config_normalized.finding_policy)" "fix-now,FIX-NOW"
 }
 
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
@@ -4200,12 +4215,27 @@ skills_finding_policy_wired() {
   grep -qF '| `finding_policy` | `fix-now` \| `limited` | `fix-now` |' "$c" || missing+=" contract:config"
   grep -qF '## 11. Finding policy' "$c" || missing+=" contract:section"
   grep -qF -- '- {id/title}: {file}; declined: {kind}: {why}' "$c" || missing+=" contract:declined"
-  for k in '`pre-existing:`' '`out of scope:`' '`needs a decision:`' '`too large:`' '`optional:`'; do
+  for k in '`pre-existing:`' '`out of scope:`' '`needs a decision:`' '`too large:`' '`optional:`' '`too late: found on the last feedback pass`'; do
     section "$c" '^## 11\. Finding policy' '^## 12' | grep -qF "$k" || missing+=" contract:kind[$k]"
   done
-  grep -qF '`finding_policy` (default `fix-now`; contract §11)' "$s" || missing+=" auto:config"
+  grep -qF '`finding_policy` (default `fix-now`; contract §11;' "$s" || missing+=" auto:config"
   grep -F '1. **Build the fix grounding.**' "$s" | grep -qF 'each item the review marked `[fix-now]`' || missing+=" auto:findings-to-fix"
-  grep -qF 'declined every item (contract §11): skip item 3' "$s" || missing+=" auto:all-declined"
+  grep -qF 'whose items all carried `[fix-now]` and whose `applied_findings:` declined every one (contract §11): skip item 3' "$s" || missing+=" auto:all-declined"
+  grep -qF 'which is not a [fix-now] item' "$s" || missing+=" auto:decline-non-fix-now"
+  grep -F 'On the last feedback pass (this pass is number `max_feedback_passes`), send `last_feedback_pass: true`' "$s" | grep -qF '`too late: found on the last feedback pass`' || missing+=" auto:last-pass"
+  grep -qF 'only at Medium or above, so the loop converges' "$s" || missing+=" auto:converge"
+  grep -qF '`fixed later in this run: pass {n}`' "$s" || missing+=" auto:declined-fixed-later"
+  grep -qF 'add "finding_policy `{value as written}` read as `{value used}`" under Key autonomous decisions' "$s" || missing+=" auto:normalized-line"
+  grep -qF 'last_feedback_pass: {true, only to Step 4f' "$c" || missing+=" contract:last-pass-key"
+  grep -qF 'A `declined:` line for an item not marked `[fix-now]` is a failed pass' "$c" || missing+=" contract:decline-non-fix-now"
+  grep -qF '**Convergence on a re-review.**' "$c" || missing+=" contract:converge"
+  grep -qF 'A suggestion is never a `[fix-now]` item' "$c" || missing+=" contract:suggestion"
+  grep -qF 'declined: {kind}: {why}` for it' "$ROOT/skills/work-ticket/review-head.md" || missing+=" review-head:decline"
+  grep -F '6. **Review**' "$ROOT/skills/work-ticket/SKILL.md" | grep -qF 'decline a `[fix-now]` item' || missing+=" work:review-step"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'last_feedback_pass: true' || missing+=" review:last-pass"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'never a `[fix-now]` item' || missing+=" review:suggestion"
+  grep -qF '`too large: {why}:`' "$ROOT/agents/auto-review.md" || missing+=" agent:review-exceptions"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.33\.0\]' '^### Added' | grep -qF 'Set `finding_policy: limited`' || missing+=" changelog:top"
   grep -qF '`optional suggestion: {why}`' "$s" || missing+=" auto:optional-reason"
   grep -qF '`declined: not a defect: {why}`' "$s" || missing+=" auto:declined-reason"
   grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'return `fixable-findings`' || missing+=" review:fix-now"

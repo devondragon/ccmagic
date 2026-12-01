@@ -40,6 +40,7 @@ review_pass: {n, only on re-reviews (Step 3 fix loop, Step 4f late push); absent
 fix_pass: {n, only on a fix pass of the work step (Step 0b, 2b, 3, 4b, or 4c); absent otherwise}
 fix_source: {review | validate | visual | conflict, only with fix_pass}
 visual_round: {n, only to the visual step (Step 2b): 1 on the first round, up to 3}
+last_feedback_pass: {true, only to Step 4f's late-push re-review on the last feedback pass; absent otherwise (§11)}
 ci_handoff: {true, only to the finish step, and only when Step 4d found the pass clean with red CI; absent otherwise}
 ```
 
@@ -447,29 +448,38 @@ Reeve's gate parks a tests PR that changes anything outside the directory and th
 
 ## 11. Finding policy
 
-`finding_policy` (§5) decides which review findings a run fixes in its own PR and which become follow-ups. The orchestrator copies it into every grounding block (§2); a standalone skill reads `config.finding_policy` from `ccm-context`. A value other than `fix-now` or `limited` is read as `fix-now`, and the orchestrator's run summary says so under "Key autonomous decisions".
+`finding_policy` (§5) decides which review findings a run fixes in its own PR and which become follow-ups. The intent is to fix real defects in the PR's own code now, not to block on every suggestion. The orchestrator copies it into every grounding block (§2) as exactly `fix-now` or `limited`; a standalone skill reads `config.finding_policy` from `ccm-context`. `ccm-context` compares the configured value case-insensitively (`Limited` is `limited`) and reads any other value as `fix-now`; its `config_normalized` output then holds the value as written, and the orchestrator's run summary adds the line "finding_policy `{value as written}` read as `{value used}`" under "Key autonomous decisions".
 
 **`limited`** is the behavior before 3.33.0, unchanged. Only introduced CRITICAL findings and fixable missing-AC items are fixed in the PR. Every other finding, and every optional item from a `clean` review, goes to `follow_ups:`, and the orchestrator's Step 6 files each one unless it is a duplicate or too minor.
 
-**`fix-now`** (the default) has the PR fix what it introduced. Besides CRITICAL findings and fixable missing-AC items, these are fixed in the PR:
+**`fix-now`** (the default) has the PR fix the defects it introduced. Besides CRITICAL findings and fixable missing-AC items, these are `[fix-now]` items, at any severity:
 
-- every introduced finding below Critical (High, Medium, or Low in a DEEP report; WARNING or INFO in a QUICK one; a convention violation) on a line the PR added or changed (`pre_existing: false`) or in code the PR added;
+- a defect (the code, a test, or a config does something wrong or misses a safeguard) on a line the PR added or changed (`pre_existing: false`) or in code the PR added;
 - a missing test for code the PR added;
 - an error in a doc or spec the PR added or changed: a wrong statement, a stale example, a spec that disagrees with the code.
 
-Such an item becomes a follow-up only for one of these reasons, and the item starts with its kind:
+A suggestion is never a `[fix-now]` item: a style or naming preference, an optional refactor, an equally valid alternative, a "consider ...", or an idea for later work. Every INFO item of a QUICK report, and every Low item of a DEEP report that is a suggestion rather than a defect, is one. It goes to `follow_ups:` starting with `optional:` and is never filed: the orchestrator's Step 6 drops it with the reason `optional suggestion: {why}`, so it still appears in the run record.
+
+A `[fix-now]` item becomes a follow-up instead only for one of these reasons, and the item starts with its kind:
 
 - `pre-existing:` the finding is on lines the PR did not touch (`pre_existing: true`);
 - `out of scope:` the fix is work outside the ticket's scope; name what the ticket does not cover;
 - `needs a decision:` the fix needs an owner to choose between options;
-- `too large:` the fix is too large for this PR; say what makes it large (the files or modules it would touch, a migration, a redesign).
+- `too large:` the fix is too large for this PR; say what makes it large (the files or modules it would touch, a migration, a redesign);
+- `too late: found on the last feedback pass` (below).
 
-An optional suggestion (not a defect in the PR's code, tests, or docs: an equally valid alternative, a preference no convention requires, an idea for later work) starts with `optional:` and is never filed. The orchestrator's Step 6 drops it with the reason `optional suggestion: {why}`, so it still appears in the run record.
+**The review verdict under `fix-now`.** `review-ticket` returns `fixable-findings` only when at least one `[fix-now]` item, CRITICAL finding, or fixable missing-AC item is left to fix, and `clean` otherwise, optional items included. It lists each `[fix-now]` item in its report in full, as it lists a CRITICAL finding (id, severity, file and line, detail, suggestion, and `systemic:` and **Reproduction** when present), with `[fix-now]` at the start of its title, so the fix pass can act on it. Each of its `follow_ups:` items starts with one of the kinds above.
 
-**The review verdict under `fix-now`.** `review-ticket` returns `fixable-findings` when any item above is left to fix, even with no CRITICAL finding and no missing AC, and `clean` only when none is left. It lists each such item in its report in full, as it lists a CRITICAL finding (id, severity, file and line, detail, suggestion, and `systemic:` and **Reproduction** when present), with `[fix-now]` at the start of its title, so the fix pass can act on it. Each of its `follow_ups:` items starts with one of the kinds above.
+**Convergence on a re-review.** On a re-review (`review_pass:` 2 or more), a net-new finding on lines changed since the head the previous report read (what the fix pass or feedback pass itself changed) is a `[fix-now]` item only at Medium or above (Critical, High, or Medium in a DEEP report; CRITICAL or WARNING in a QUICK one). Below that it is `optional:`. A finding from an earlier report that is still not fixed keeps the status it had.
+
+**The last feedback pass.** The orchestrator's Step 4f sends `last_feedback_pass: true` to the late-push re-review on its last feedback pass, when a fix pushed now could get no CI run or bot review. That review lists each `[fix-now]` item in `follow_ups:` as `too late: found on the last feedback pass: {item}` instead of for a fix, and returns `fixable-findings` only for a CRITICAL finding or a missing-AC item, which still parks the run. Step 6 files the `too late:` items like any other follow-up.
 
 **The fix loop.** The orchestrator copies every item the review listed for a fix into `findings_to_fix:`, keeping the `[fix-now]` mark (§2). `max_review_fix_passes` still bounds the loop: passes used up with the review still `fixable-findings` is a route-and-stop, as under `limited`.
 
-**Declining an item.** The fix pass may decline an item marked `[fix-now]`, never a CRITICAL finding or a missing-AC item, for one of four reasons: `out of scope`, `needs a decision`, `too large: {what makes it large}`, or `not a defect: {why}`. It reports the item in `applied_findings:` as `- {id/title}: {file}; declined: {kind}: {why}` (§3) and in its `follow_ups:` as `declined: {kind}: {id/title} at {file}:{line}: {why}`, so no item is dropped without a reason. The re-review receives the declined lines in `previous_findings:`. When the reason holds, it does not list the item for a fix again and does not repeat it in `follow_ups:`; when it does not hold, it lists the item for a fix again and says why the reason does not hold. Step 6 files a declined item of the first three kinds like any other follow-up, and drops a `not a defect` one with the reason `declined: not a defect: {why}`. When a fix pass declined every item it was sent and changed no files, the orchestrator skips the fix-pass git check's "changed no files" park and the push, and goes on to the re-review.
+**Declining an item.** The fix pass may decline an item marked `[fix-now]`, never a CRITICAL finding or a missing-AC item, for one of four reasons: `out of scope`, `needs a decision`, `too large: {what makes it large}`, or `not a defect: {why}`. It reports the item in `applied_findings:` as `- {id/title}: {file}; declined: {kind}: {why}` (§3) and in its `follow_ups:` as `declined: {kind}: {id/title} at {file}:{line}: {why}`, so no item is dropped without a reason. A `declined:` line for an item not marked `[fix-now]` is a failed pass: the orchestrator route-and-stops. The re-review receives the declined lines in `previous_findings:`. When the reason holds, it does not list the item for a fix again and does not repeat it in `follow_ups:`; when it does not hold, it lists the item for a fix again and says why the reason does not hold. When every item a fix pass was sent carried `[fix-now]`, it declined all of them, and it changed no files, the orchestrator skips the fix-pass git check's "changed no files" park and the push, and goes on to the re-review.
 
-**PR feedback.** Under `fix-now`, `pr-feedback` defers a valid comment only for one of the four follow-up kinds above, and treats a valid comment on lines the PR touched or code it added, a missing test for that code, or a doc or spec error the PR introduced as address-now. Under `limited` it is unchanged.
+**Declined items at Step 6.** Step 6 files a declined item of the first three kinds like any other follow-up, and drops a `not a defect` one with the reason `declined: not a defect: {why}`. When a re-review rejected a decline and a later fix pass fixed the item (its `applied_findings:` line has no `declined:`), the earlier `declined:` follow-up is not filed: its reason is `fixed later in this run: pass {n}`.
+
+**Standalone runs.** A standalone autonomous `work-ticket` or `pr-feedback` fixes a `fixable-findings` review in the loop of `skills/work-ticket/review-head.md`, which follows the same rules: a `[fix-now]` item may be declined with one of the four reasons, never a CRITICAL finding or a missing-AC item, and the next review receives the declines in `previous_findings:`. A declined item is reported as a follow-up the way that skill reports others. A pass that only declined items and changed no files pushes nothing and reviews the same head again.
+
+**PR feedback.** Under `fix-now`, `pr-feedback` defers a valid comment only for one of the first four follow-up kinds above, and treats a valid comment about a defect on lines the PR touched or code it added, a missing test for that code, or a doc or spec error the PR introduced as address-now. A suggestion it does not take is declined or deferred as before. Under `limited` it is unchanged.
