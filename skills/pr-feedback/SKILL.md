@@ -96,7 +96,7 @@ After verification, each comment gets one of:
 | Verdict | Meaning |
 |---------|---------|
 | **address-now** | Valid, fix in this PR |
-| **defer** | Valid but out of scope — would touch unrelated files, needs design discussion, or requires benchmarking. In autonomous mode under `finding_policy: fix-now`, only for a contract §11 follow-up kind (below) |
+| **defer** | Valid but out of scope: would touch unrelated files, needs design discussion, or requires benchmarking. In autonomous mode under `finding_policy: fix-now`, only for a contract §11 follow-up kind (below) |
 | **decline** | Invalid — already handled, based on misunderstanding, contradicts conventions, or would make code worse |
 | **respond** | No code change needed — answer the reviewer's question |
 

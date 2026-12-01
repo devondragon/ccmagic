@@ -2,6 +2,19 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.33.0] - 2026-12
+
+### Added
+
+- A new config key, `finding_policy`, chooses which review findings an autonomous run fixes in its own PR. In a 13-ticket greenfield run on cclens2, the `/ccmagic:auto-ticket` runs Reeve dispatched filed about 40 follow-up tickets, about half of them for things the same PR should have fixed: missing tests for code the PR added, small hardening of code it wrote (escaping, error messages), and doc or spec errors it introduced. The Step 3 fix loop copied only CRITICAL findings and fixable missing-AC items into `findings_to_fix:`, so every other finding, and every optional item from a `clean` review, went to `follow_ups:`, and Step 6 filed each one. The rules are in the new contract §11 (`skills/auto-ticket/autonomous-contract.md`).
+- `finding_policy: fix-now`, the new default, also fixes every introduced finding below Critical on a line the PR added or changed or in code it added, a missing test for code the PR added, and an error in a doc or spec the PR added or changed. `review-ticket` returns `fixable-findings` for such an item, even with no CRITICAL finding and no missing AC, lists it in full with `[fix-now]` at the start of its title, and starts each `follow_ups:` item with its kind: `pre-existing:`, `out of scope:`, `needs a decision:`, `too large:` (saying what makes the fix large), or `optional:`. Step 3 copies the `[fix-now]` items into `findings_to_fix:`, and `max_review_fix_passes` still bounds the loop, so a review still not clean when the passes run out parks as before. The fix pass may decline a `[fix-now]` item, never a CRITICAL finding or a missing-AC item, as out of scope, needing a decision, too large, or not a defect; it reports the item in `applied_findings:` as `declined: {kind}: {why}` and in `follow_ups:`, and the re-review checks the reason. A fix pass that declined every item and changed no files goes straight to the re-review without the push. Step 6 files the pre-existing, out of scope, decision, and too large items as before, drops an `optional:` item with the new reason `optional suggestion: {why}` and a `not a defect` decline with `declined: not a defect: {why}`, and counts both as known don't-file reasons, so a later run does not carry them over.
+- Under `fix-now`, autonomous `/ccmagic:pr-feedback` defers a valid comment only for one of those follow-up kinds, and fixes a valid comment on lines the PR touched or code it added, a missing test for that code, or a doc or spec error the PR introduced.
+- `finding_policy: limited` keeps the behavior before this release: only CRITICAL findings and missing acceptance criteria are fixed in the PR, and the rest are filed as follow-ups. A value other than `fix-now` or `limited` is read as `fix-now`. The orchestrator puts the value on every grounding block; a standalone skill reads it from `ccm-context`'s `config`. On a server such as Cyrus, a run reads it from the repository's committed `.claude/ccmagic.local.md` (or the base branch's copy when the checkout has none), else from the server's user file `~/.claude/ccmagic.local.md`.
+
+### Changed
+
+- Under the new default, a standalone autonomous `/ccmagic:finish-ticket` stops on a review that returns `fixable-findings` for findings below Critical, since it fixes nothing; set `finding_policy: limited` to keep the earlier verdicts.
+
 ## [3.32.1] - 2026-12
 
 ### Fixed

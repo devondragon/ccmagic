@@ -1030,7 +1030,7 @@
  |---------|---------|
  | **address-now** | Valid, fix in this PR |
 -| **defer** | Valid but out of scope — would touch unrelated files, needs design discussion, or requires benchmarking |
-+| **defer** | Valid but out of scope — would touch unrelated files, needs design discussion, or requires benchmarking. In autonomous mode under `finding_policy: fix-now`, only for a contract §11 follow-up kind (below) |
++| **defer** | Valid but out of scope: would touch unrelated files, needs design discussion, or requires benchmarking. In autonomous mode under `finding_policy: fix-now`, only for a contract §11 follow-up kind (below) |
  | **decline** | Invalid — already handled, based on misunderstanding, contradicts conventions, or would make code worse |
  | **respond** | No code change needed — answer the reviewer's question |
  
@@ -1181,8 +1181,8 @@
 -- **clean** — no CRITICAL findings and no missing AC (out-of-scope items, if any, are flagged only).
 -- **fixable-findings** — one or more CRITICAL findings and/or missing-AC items that are mechanically fixable in-scope. **List them** in the report so the caller can address them.
 -- **needs-human** — a finding or missing AC needs human judgment or can't be closed in-scope; `reason` names it. If top-level, route-and-stop (park to `needs_human_state`, or `needs_human_label` if that state doesn't exist — on GitHub create the label first if missing; comment on the PR + ticket) before emitting the handshake. **Under prompt-relay** (contract §7), that top-level park applies contract §4's *Under the prompt-relay transport* adjustments — no state move or label, parked note to the PR only, emitted (with `Requested state: {needs_human_state}`) wrapped in the §7 final-message delimiters as your final output.
-+- **clean** — no CRITICAL findings, no missing AC, and under `finding_policy: fix-now` no `[fix-now]` item left to fix (out-of-scope items, if any, are flagged only). Pre-existing findings do not count; they go in `follow_ups:` (a pre-existing Critical security finding makes the verdict `needs-human` instead).
-+- **fixable-findings** — one or more introduced CRITICAL findings and/or missing-AC items that are mechanically fixable in-scope, or under `finding_policy: fix-now` one or more `[fix-now]` items, even with no CRITICAL finding and no missing AC. **List them** in the report so the caller can address them.
++- **clean**: no CRITICAL findings, no missing AC, and under `finding_policy: fix-now` no `[fix-now]` item left to fix (out-of-scope items, if any, are flagged only). Pre-existing findings do not count; they go in `follow_ups:` (a pre-existing Critical security finding makes the verdict `needs-human` instead).
++- **fixable-findings**: one or more introduced CRITICAL findings and/or missing-AC items that are mechanically fixable in-scope, or under `finding_policy: fix-now` one or more `[fix-now]` items, even with no CRITICAL finding and no missing AC. **List them** in the report so the caller can address them.
 +- **needs-human** — a finding or missing AC needs human judgment or can't be closed in-scope, or a pre-existing Critical security finding was found; `reason` names it. If top-level, route-and-stop (park to `needs_human_state`, or `needs_human_label` if that state doesn't exist — on GitHub create the label first if missing; comment on the PR + ticket) before emitting the handshake. **Under prompt-relay** (contract §7), that top-level park applies contract §4's *Under the prompt-relay transport* adjustments — no state move or label, parked note to the PR only, emitted (with `Requested state: {needs_human_state}`) wrapped in the §7 final-message delimiters as your final output.
  
  ---
