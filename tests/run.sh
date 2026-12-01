@@ -2979,27 +2979,37 @@ validate_timeout_seconds: 1'
 
 # A run killed without writing a result is detected by its heartbeat's age,
 # not its pid, and failed; the worker's heartbeat loop stops the check it left
-# running (in the worker's namespace).
+# running (in the worker's namespace). The check runs far longer than any step
+# here, and the test waits on what it can observe (the check started, its
+# process group is gone) instead of on sleeps, so a loaded machine cannot let
+# the check finish first.
 validate_dead_run_is_reported_failed() {
   config 'validate_lint: "true"
-validate_test: sleep 4 && touch survived
+validate_test: touch started && sleep 60 && touch survived
 validate_build: "true"
 validate_timeout_seconds: 900'
   CCM_VALIDATE_HEARTBEAT_STALE_SECONDS=3 run "$BIN/ccm-validate" --start
   check "$RC" "0"
-  local pid
+  local pid cpg i
   pid=$(vstate .pid)
-  for _ in 1 2 3 4 5; do [ "$(vstate .running)" = test ] && break; sleep 1; done
+  for i in $(seq 1 60); do
+    [ -e started ] && [ "$(vstate .running)" = test ] && [ "$(vstate '.check_pgid // empty')" != "" ] && break
+    sleep 0.5
+  done
+  check "$(vstate .running)" "test" || vdiag
+  cpg=$(vstate .check_pgid)
   kill -KILL "$pid"
-  CCM_VALIDATE_HEARTBEAT_STALE_SECONDS=3 run "$BIN/ccm-validate" --wait 15
+  CCM_VALIDATE_HEARTBEAT_STALE_SECONDS=3 run "$BIN/ccm-validate" --wait 30
   check "$(jqval .status),$RC,$(check_status lint),$(check_status test),$(check_status build)" \
     "fail,1,passed,failed,skipped" || vdiag
   [[ $(jqval .reason) == *"heartbeat is more than 3s old, so it ended without a result"* ]]
   [[ $(jqval '.checks[] | select(.name == "build") | .reason') == "not run: "* ]]
   check "$(vstate .abandoned)" "true"
-  # The check would have ended by now.
-  sleep 4
-  check "$([ -e survived ] && echo survived || echo stopped)" "stopped" || vdiag
+  # The heartbeat loop stops the check: its process group goes away, long
+  # before the check's 60 seconds are up.
+  for i in $(seq 1 40); do kill -0 -- "-$cpg" 2>/dev/null || break; sleep 0.5; done
+  check "$(kill -0 -- "-$cpg" 2>/dev/null && echo running || echo stopped)" "stopped" || vdiag
+  check "$([ -e survived ] && echo survived || echo not-finished)" "not-finished"
   # The recorded result stands.
   run "$BIN/ccm-validate" --wait 0
   check "$(jqval .status),$RC" "fail,1"
@@ -7058,9 +7068,15 @@ specdelta_unreadable_and_usage() {
   sd_repo
   sd scope RV-12 nope; check "$RC" "3"
   TMPDIR=$T/missing sd scope RV-12 main; check "$RC,$(jqval .detail)" "3,cannot make a scratch directory under $T/missing"
-  mkdir -p "$T/ro" && chmod 555 "$T/ro"
-  TMPDIR=$T/ro sd scope RV-12 main; check "$RC" "3"
-  chmod 755 "$T/ro"
+  # A directory without write permission stops only a user who is not root:
+  # root writes into it anyway (CI runs as a user, a container often as root).
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "    skipped: the unwritable TMPDIR check, since root can write into a mode 555 directory"
+  else
+    mkdir -p "$T/ro" && chmod 555 "$T/ro"
+    TMPDIR=$T/ro sd scope RV-12 main; check "$RC" "3"
+    chmod 755 "$T/ro"
+  fi
   sd frobnicate; check "$RC" "4"
   sd scope RV-12; check "$RC" "4"
   sd name RV-12 "x" main --worktree; check "$RC" "4"
