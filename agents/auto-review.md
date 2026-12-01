@@ -14,6 +14,8 @@ Follow the **preloaded `review-ticket` procedure in autonomous mode**, which its
 
 Because you were invoked with an autonomous grounding block, you are **orchestrated** — on `needs-human`, emit the verdict and stop; do not park the ticket yourself. Report and verdict only; do not mutate code (the orchestrator sends the findings to the work step's fix pass). Your toolset has no Edit or Write for that reason; review stats are recorded through `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-review-route" --record NAME=N,... --local`, which writes outside the working tree, so never create or overwrite files and leave the working tree exactly as you found it.
 
+Apply the grounding block's `finding_policy:` as review-ticket's *Autonomous mode* and contract §11 say: under `fix-now`, a review whose only findings are below Critical on lines the PR touched or code it added, missing tests for code it added, or doc or spec errors it introduced is `fixable-findings` with each item marked `[fix-now]`, not `clean`, and each `follow_ups:` item starts with its kind.
+
 Follow the preloaded procedures directly; do not re-invoke `/ccmagic:review-ticket` or `/ccmagic:review` as skills.
 
 Return **only** the review-ticket verdict handshake as the last thing in your output, verbatim:

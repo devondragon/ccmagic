@@ -162,7 +162,7 @@ ccmagic's ticket lifecycle can run **fully unattended** — from Claude Code on 
 ```
 auto-ticket {ID}
   → work-ticket      implement, self-review, open PR
-  → review-ticket    scope-drift + code review; fix CRITICAL findings, re-review
+  → review-ticket    scope-drift + code review; fix what the PR introduced (finding_policy), re-review
   → pr-feedback loop  apply fixes · reply · note follow-ups · push · validate
                       · wait for CI + bot reviews · recompute "clean"   (× up to max_feedback_passes)
                       · re-review the pushed head when the pass pushed
@@ -217,6 +217,7 @@ needs_human_label: needs-human # applied when the state doesn't exist / on GitHu
 max_feedback_passes: 3         # cap on the pr-feedback loop before parking
 # Other autonomous loop bounds (skill defaults shown — set only to override):
 # max_review_fix_passes: 3     # ticket-review fix loop
+# finding_policy: fix-now      # limited fixes only Critical findings and missing AC in the PR
 # max_validate_attempts: 2     # local /ccmagic:validate fix attempts
 # ci_timeout_minutes: 30       # how long to wait for CI before parking on timeout
 # ci_poll_interval_seconds: 60 # interval for the gh pr checks --watch CI wait

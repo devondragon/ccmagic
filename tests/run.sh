@@ -4183,6 +4183,44 @@ skills_call_scripts_by_plugin_path() {
   check "$(grep -lF 'by bare name (`ccm-context`' "$ROOT"/agents/*.md || true)" ""
 }
 
+# finding_policy: fix-now (default) fixes in the PR what it introduced; limited
+# keeps the behavior before 3.33.0 (cclens2 filed about 40 follow-ups in 13 runs).
+context_finding_policy_default_fix_now() {
+  run "$BIN/ccm-context" --offline
+  check "$(jqval .config.finding_policy)" "fix-now"
+  config 'finding_policy: limited'
+  run "$BIN/ccm-context" --offline
+  check "$(jqval .config.finding_policy)" "limited"
+}
+
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
+skills_finding_policy_wired() {
+  local c=$ROOT/skills/auto-ticket/autonomous-contract.md s=$ROOT/skills/auto-ticket/SKILL.md missing=
+  grep -qF 'finding_policy: {fix-now | limited}' "$c" || missing+=" contract:grounding"
+  grep -qF '| `finding_policy` | `fix-now` \| `limited` | `fix-now` |' "$c" || missing+=" contract:config"
+  grep -qF '## 11. Finding policy' "$c" || missing+=" contract:section"
+  grep -qF -- '- {id/title}: {file}; declined: {kind}: {why}' "$c" || missing+=" contract:declined"
+  for k in '`pre-existing:`' '`out of scope:`' '`needs a decision:`' '`too large:`' '`optional:`'; do
+    section "$c" '^## 11\. Finding policy' '^## 12' | grep -qF "$k" || missing+=" contract:kind[$k]"
+  done
+  grep -qF '`finding_policy` (default `fix-now`; contract §11)' "$s" || missing+=" auto:config"
+  grep -F '1. **Build the fix grounding.**' "$s" | grep -qF 'each item the review marked `[fix-now]`' || missing+=" auto:findings-to-fix"
+  grep -qF 'declined every item (contract §11): skip item 3' "$s" || missing+=" auto:all-declined"
+  grep -qF '`optional suggestion: {why}`' "$s" || missing+=" auto:optional-reason"
+  grep -qF '`declined: not a defect: {why}`' "$s" || missing+=" auto:declined-reason"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'return `fixable-findings`' || missing+=" review:fix-now"
+  grep -F -- '- **clean**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'no `[fix-now]` item left' || missing+=" review:clean"
+  grep -qF 'finding_policy:' "$ROOT/agents/auto-review.md" || missing+=" agent:review"
+  grep -F '1. **Apply every listed item, and only those.**' "$ROOT/skills/work-ticket/SKILL.md" | grep -qF 'never decline a CRITICAL finding' || missing+=" work:decline"
+  grep -qF '`[fix-now]` may be declined' "$ROOT/agents/auto-work.md" || missing+=" agent:work"
+  grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | grep -qF 'finding_policy: fix-now' || missing+=" pr-feedback"
+  grep -qF 'finding_policy: fix-now' "$ROOT/agents/auto-feedback.md" || missing+=" agent:feedback"
+  grep -qF '# finding_policy: fix-now' "$ROOT/docs/ccmagic.local.md.example" || missing+=" example"
+  grep -qF '| `finding_policy` |' "$ROOT/docs/ccmagic.local.md.example" || missing+=" example:table"
+  grep -qF '# finding_policy: fix-now' "$ROOT/README.md" || missing+=" readme"
+  check "${missing# }" ""
+}
+
 # Spec decision 4: a visual criterion never parks a run by itself.
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_visual_criteria_never_park() {

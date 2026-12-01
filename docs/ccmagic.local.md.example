@@ -89,6 +89,17 @@ max_feedback_passes: 3
 # ci_timeout_minutes: 30
 # ci_poll_interval_seconds: 60
 
+# Which review findings an autonomous run fixes in its own PR. fix-now (default)
+# also fixes findings below Critical on lines the PR touched or code it added,
+# missing tests for code it added, and doc or spec errors it introduced, and
+# files a follow-up only for a pre-existing problem, work outside the ticket's
+# scope, a fix that needs an owner's decision, or one too large for the PR.
+# limited fixes only Critical findings and missing acceptance criteria and
+# files the rest as follow-ups (the behavior before 3.33.0). A run on a server
+# such as Cyrus reads this from the committed project file (or the base
+# branch's copy when the checkout has none), or from the server's user file.
+# finding_policy: fix-now
+
 # Visual criteria (acceptance criteria that ask for a screenshot or a visible UI
 # state) that the run could not check go on the run summary's UAT checklist.
 # off drops them instead of listing them.
@@ -171,6 +182,7 @@ Copy this file to **`.claude/ccmagic.local.md`** in your project root and edit t
 | `draft_until_finish` | `true` opens the PR as a draft and marks it ready for review only at the finish step, before the merge or hand-off. | `false` |
 | `max_feedback_passes` | Cap on the `pr-feedback` loop in an autonomous run before parking. | `3` |
 | `max_review_fix_passes` | Cap on the ticket-review fix loop in an autonomous run before parking. | `3` |
+| `finding_policy` | `fix-now` fixes in the PR every finding it introduced (below Critical too), missing tests for code it added, and doc or spec errors it introduced, and files follow-ups only for pre-existing problems, out-of-scope work, owner decisions, or fixes too large for the PR; `limited` fixes only Critical findings and missing acceptance criteria and files the rest. | `fix-now` |
 | `max_validate_attempts` | Cap on local `/ccmagic:validate` fix attempts in an autonomous run before parking. | `2` |
 | `ci_timeout_minutes` | Max minutes to wait for CI to settle before parking on timeout. | `30` |
 | `ci_poll_interval_seconds` | Interval for the `gh pr checks --watch` CI wait in an autonomous run. | `60` |

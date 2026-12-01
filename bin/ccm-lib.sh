@@ -23,6 +23,7 @@ CCM_CONFIG_DEFAULTS='{
   "draft_until_finish": "false",
   "max_feedback_passes": "3",
   "max_review_fix_passes": "3",
+  "finding_policy": "fix-now",
   "max_validate_attempts": "2",
   "ci_timeout_minutes": "30",
   "ci_poll_interval_seconds": "60",

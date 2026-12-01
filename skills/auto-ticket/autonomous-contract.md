@@ -35,12 +35,15 @@ merge_owner: {self | reeve}
 merge_handoff_state: {value}
 draft_until_finish: {true, only when config sets it; absent otherwise}
 max_feedback_passes: {n}
+finding_policy: {fix-now | limited}
 review_pass: {n, only on re-reviews (Step 3 fix loop, Step 4f late push); absent on the first review pass}
 fix_pass: {n, only on a fix pass of the work step (Step 0b, 2b, 3, 4b, or 4c); absent otherwise}
 fix_source: {review | validate | visual | conflict, only with fix_pass}
 visual_round: {n, only to the visual step (Step 2b): 1 on the first round, up to 3}
 ci_handoff: {true, only to the finish step, and only when Step 4d found the pass clean with red CI; absent otherwise}
 ```
+
+`finding_policy` comes from config (§5, default `fix-now`) and is on every grounding block; the review step, the work step's fix pass, and the pr-feedback step act on it (§11).
 
 `merge_owner` and `merge_handoff_state` come from config (§5) with defaults `self` and `Awaiting Merge`; only `finish-ticket` acts on them. `ci_handoff: true` (RV-165) tells the finish step that CI is red and the orchestrator found no failure attributable to the PR (`ccm-ci-status` with `--attribute`); the finish step runs `ccm-merge-gate` with `--red-ci-handoff`, which checks the attribution again and takes it only under `merge_owner: reeve`, and hands off with CI red. It never lets a run merge.
 
@@ -104,8 +107,9 @@ A visual fix pass carries `fix_source: visual` and a `findings_to_fix:` section 
 ```
 findings_to_fix:
 ~~~
-{review: each CRITICAL finding and fixable missing-AC item, copied from the review report as written,
- with its id, title, file and line, detail, systemic: enumeration, and Reproduction}
+{review: each CRITICAL finding and fixable missing-AC item, and under finding_policy: fix-now each item the
+ review marked [fix-now] (§11), copied from the review report as written, with its id, title, file and line,
+ detail, systemic: enumeration, and Reproduction}
 {validate: the validate step's failures: section as reported (§3)}
 {conflict: one line per conflicted path, conflict: {path} | origin/{base} at {sha7}}
 ~~~
@@ -175,6 +179,7 @@ applied_findings:
 ~~~
 - {id/title}: {file}
 - {id/title}: {file}; invariant test: {test file and name}
+- {id/title}: {file}; declined: {kind}: {why}
 ~~~
 commit_notes:
 ~~~
@@ -182,7 +187,7 @@ commit_notes:
 ~~~
 ```
 
-`applied_findings:` lists every item from `findings_to_fix:`, one line each, in the `previous_findings:` format; for a validate fix the id/title is the check name. The orchestrator copies it into the re-review's `previous_findings:` and treats a missing section, or a missing item, as a failed pass. `commit_notes:` is omitted when there is nothing to note. Each line starts with the repository file it concerns (for a §9 note, the invariant test). The orchestrator appends the section to the push step's grounding block, and `push` writes each line into the body of the commit that holds that file, or into the first commit's body when no commit holds it, so no note is dropped. The fix pass's handshake is `status: done | needs-human`, `reason: fix pass {n} ({fix_source}): applied {k} items` (or on `needs-human`, the item it could not fix; for a §9 fix that still fails, the finding and the first failing input), and `follow_ups:`, with no `requested_state:`.
+`applied_findings:` lists every item from `findings_to_fix:`, one line each, in the `previous_findings:` format; for a validate fix the id/title is the check name. The orchestrator copies it into the re-review's `previous_findings:` and treats a missing section, or a missing item, as a failed pass. A `declined:` line is allowed only for an item marked `[fix-now]` (§11). `commit_notes:` is omitted when there is nothing to note. Each line starts with the repository file it concerns (for a §9 note, the invariant test). The orchestrator appends the section to the push step's grounding block, and `push` writes each line into the body of the commit that holds that file, or into the first commit's body when no commit holds it, so no note is dropped. The fix pass's handshake is `status: done | needs-human`, `reason: fix pass {n} ({fix_source}): applied {k} items` (or on `needs-human`, the item it could not fix; for a §9 fix that still fails, the finding and the first failing input), and `follow_ups:`, with no `requested_state:`.
 
 The visual step's report carries these sections just **before** its handshake, so the handshake stays last:
 
@@ -324,6 +329,7 @@ When the run is on the **prompt-relay transport** (§7), the park routine change
 | `draft_until_finish` | bool | `false` | `true` opens the PR as a draft and marks it ready for review only at the finish step, before the merge or hand-off (§2). |
 | `max_feedback_passes` | int | `3` | Cap on the `pr-feedback` loop (orchestrator Step 4) before parking. |
 | `max_review_fix_passes` | int | `3` | Cap on the ticket-review fix loop (orchestrator Step 3) before parking. Visual fix passes (Step 2b) do not count against it; `visual_round`, at most 3, bounds them. |
+| `finding_policy` | `fix-now` \| `limited` | `fix-now` | Which review findings the run fixes in its own PR and which it files as follow-ups (§11). `limited` fixes only CRITICAL findings and missing AC, the behavior before 3.33.0. |
 | `max_validate_attempts` | int | `2` | Cap on local `/ccmagic:validate` fix attempts (orchestrator Step 4b) before parking. |
 | `ci_timeout_minutes` | int | `30` | Max minutes to wait for CI to settle (orchestrator Step 4c) before parking on timeout; quantized up to whole 10-minute watch cycles (`CYCLES = ceil(minutes / 10)`). |
 | `ci_poll_interval_seconds` | int | `60` | Interval passed to `gh pr checks --watch` during the CI wait (orchestrator Step 4c); when the Checks API is unreadable (fine-grained PAT 403), the wait falls back to the Actions/Status APIs (Step 4c item 5) and this interval no longer applies. |
@@ -438,3 +444,32 @@ On a repository that opts in, Reeve creates a tests ticket for a ticket before i
 - **On a build whose acceptance directory exists** (the `find` mode of `ccm-acceptance` reports `applies: true`), the work step deletes the marker, runs the acceptance tests, and never edits them; a test that cannot pass without a change to it is a `needs-human` whose `reason` names the test. The review step treats the marker's deletion as in scope and any change under the tests' or the marker's directory as a CRITICAL finding, and a fix pass never changes an acceptance test: a finding that asks for one is a `needs-human` naming it.
 
 Reeve's gate parks a tests PR that changes anything outside the directory and the marker, and a build PR that changes the tests or keeps its marker (`acceptance-mismatch`). These rules keep a run from reaching that park.
+
+## 11. Finding policy
+
+`finding_policy` (§5) decides which review findings a run fixes in its own PR and which become follow-ups. The orchestrator copies it into every grounding block (§2); a standalone skill reads `config.finding_policy` from `ccm-context`. A value other than `fix-now` or `limited` is read as `fix-now`, and the orchestrator's run summary says so under "Key autonomous decisions".
+
+**`limited`** is the behavior before 3.33.0, unchanged. Only introduced CRITICAL findings and fixable missing-AC items are fixed in the PR. Every other finding, and every optional item from a `clean` review, goes to `follow_ups:`, and the orchestrator's Step 6 files each one unless it is a duplicate or too minor.
+
+**`fix-now`** (the default) has the PR fix what it introduced. Besides CRITICAL findings and fixable missing-AC items, these are fixed in the PR:
+
+- every introduced finding below Critical (High, Medium, or Low in a DEEP report; WARNING or INFO in a QUICK one; a convention violation) on a line the PR added or changed (`pre_existing: false`) or in code the PR added;
+- a missing test for code the PR added;
+- an error in a doc or spec the PR added or changed: a wrong statement, a stale example, a spec that disagrees with the code.
+
+Such an item becomes a follow-up only for one of these reasons, and the item starts with its kind:
+
+- `pre-existing:` the finding is on lines the PR did not touch (`pre_existing: true`);
+- `out of scope:` the fix is work outside the ticket's scope; name what the ticket does not cover;
+- `needs a decision:` the fix needs an owner to choose between options;
+- `too large:` the fix is too large for this PR; say what makes it large (the files or modules it would touch, a migration, a redesign).
+
+An optional suggestion (not a defect in the PR's code, tests, or docs: an equally valid alternative, a preference no convention requires, an idea for later work) starts with `optional:` and is never filed. The orchestrator's Step 6 drops it with the reason `optional suggestion: {why}`, so it still appears in the run record.
+
+**The review verdict under `fix-now`.** `review-ticket` returns `fixable-findings` when any item above is left to fix, even with no CRITICAL finding and no missing AC, and `clean` only when none is left. It lists each such item in its report in full, as it lists a CRITICAL finding (id, severity, file and line, detail, suggestion, and `systemic:` and **Reproduction** when present), with `[fix-now]` at the start of its title, so the fix pass can act on it. Each of its `follow_ups:` items starts with one of the kinds above.
+
+**The fix loop.** The orchestrator copies every item the review listed for a fix into `findings_to_fix:`, keeping the `[fix-now]` mark (§2). `max_review_fix_passes` still bounds the loop: passes used up with the review still `fixable-findings` is a route-and-stop, as under `limited`.
+
+**Declining an item.** The fix pass may decline an item marked `[fix-now]`, never a CRITICAL finding or a missing-AC item, for one of four reasons: `out of scope`, `needs a decision`, `too large: {what makes it large}`, or `not a defect: {why}`. It reports the item in `applied_findings:` as `- {id/title}: {file}; declined: {kind}: {why}` (§3) and in its `follow_ups:` as `declined: {kind}: {id/title} at {file}:{line}: {why}`, so no item is dropped without a reason. The re-review receives the declined lines in `previous_findings:`. When the reason holds, it does not list the item for a fix again and does not repeat it in `follow_ups:`; when it does not hold, it lists the item for a fix again and says why the reason does not hold. Step 6 files a declined item of the first three kinds like any other follow-up, and drops a `not a defect` one with the reason `declined: not a defect: {why}`. When a fix pass declined every item it was sent and changed no files, the orchestrator skips the fix-pass git check's "changed no files" park and the push, and goes on to the re-review.
+
+**PR feedback.** Under `fix-now`, `pr-feedback` defers a valid comment only for one of the four follow-up kinds above, and treats a valid comment on lines the PR touched or code it added, a missing test for that code, or a doc or spec error the PR introduced as address-now. Under `limited` it is unchanged.
