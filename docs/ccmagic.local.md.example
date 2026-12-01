@@ -59,6 +59,8 @@ needs_human_label: needs-human
 # never merges. Interactive finish-ticket offers the hand-off and lets you merge anyway.
 # Unlike needs_human_state above, there is no fallback: if merge_handoff_state
 # doesn't exist in your tracker, the run parks needs-human instead of merging.
+# With reeve, /ccmagic:auto-ticket also files no follow-up tickets: it records
+# each one in the run record (kind, severity, key) for Reeve's findings list.
 # merge_owner: self
 # merge_handoff_state: Awaiting Merge
 
@@ -178,7 +180,7 @@ Copy this file to **`.claude/ccmagic.local.md`** in your project root and edit t
 | `autonomous` | Default mode when no `--autonomous` flag and no orchestrator grounding block is passed. | `false` |
 | `needs_human_state` | Tracker state a parked ("needs a human") ticket is moved to during an autonomous run. | none (falls back to `needs_human_label`) |
 | `needs_human_label` | Fallback label applied when `needs_human_state` doesn't exist (and always on GitHub). | `needs-human` |
-| `merge_owner` | `self` merges from the run; `reeve` hands off to an external gate and never merges. | `self` |
+| `merge_owner` | `self` merges from the run; `reeve` hands off to an external gate and never merges, and `/ccmagic:auto-ticket` records its follow-ups for Reeve instead of filing them. | `self` |
 | `merge_handoff_state` | Tracker state a handed-off ticket moves to on Linear/JIRA; applies the `awaiting-merge` label instead and leaves the issue open on GitHub, which has no custom states. | `Awaiting Merge` |
 | `draft_until_finish` | `true` opens the PR as a draft and marks it ready for review only at the finish step, before the merge or hand-off. | `false` |
 | `max_feedback_passes` | Cap on the `pr-feedback` loop in an autonomous run before parking. | `3` |
