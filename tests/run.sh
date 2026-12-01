@@ -694,6 +694,56 @@ basesync_leaves_a_committed_handoff_file_alone() {
   check "$(jqval .status),$RC,$(git ls-files -- .ccmagic-ticket.md)" "dirty,2,.ccmagic-ticket.md"
 }
 
+
+# Review of #128, finding 1: restore's reset --hard would delete a handoff
+# file that is only intent-to-add. It is unstaged first, and never counts as
+# a file added since begin, so recovery and abort keep it.
+basesync_recovery_keeps_the_handoff_file() {
+  abort_setup
+  bs begin --base main
+  printf 'ticket\n' >.ccmagic-ticket.md
+  git add --intent-to-add .ccmagic-ticket.md
+  bs sync --base main
+  check "$(jqval .status),$RC,$(jqval .recovered),$(jqval .merge_in_progress)" "conflicting,1,true,false"
+  check "$(cat .ccmagic-ticket.md),$(git ls-files -- .ccmagic-ticket.md)" "ticket,"
+  bs begin --base main
+  git add --intent-to-add -f .ccmagic-ticket.md
+  bs abort
+  check "$(jqval .status),$RC,$(cat .ccmagic-ticket.md)" "aborted,0,ticket"
+}
+
+# Finding 2: an exclude file whose last line has no newline gets one before
+# the entry. Finding 6: with no handoff file, the clone's exclude is left
+# alone, and the reason says when it is written.
+basesync_handoff_exclude_line() {
+  bs_origin
+  git checkout -q -b feature/ENG-14-x
+  local_commit a.txt a "feat: a"
+  printf '# mine\n*.local' >.git/info/exclude
+  bs sync --base main
+  check "$(jqval .status),$(cat .git/info/exclude)" $'up-to-date,# mine\n*.local'
+  [[ $(jqval .reason) != *"info/exclude"* ]]
+  printf 'ticket\n' >.ccmagic-ticket.md
+  bs sync --base main
+  check "$(cat .git/info/exclude)" $'# mine\n*.local\n/.ccmagic-ticket.md'
+  [[ $(jqval .reason) == *"added /.ccmagic-ticket.md to "*"info/exclude"* ]]
+  bs sync --base main
+  [[ $(jqval .reason) != *"info/exclude"* ]]
+}
+
+# Finding 3: an undo that fails partway leaves the merge in the checkout, and
+# says so, whatever behind is.
+basesync_restore_error_reports_merge_in_progress() {
+  abort_setup
+  bs begin --base main
+  local st
+  st=$(git rev-parse --path-format=absolute --git-dir)/ccmagic/base-sync.json
+  jq '.head = "0000000000000000000000000000000000000000"' "$st" >"$T/st" && command cp -f "$T/st" "$st"
+  bs sync --base main
+  check "$(jqval .status),$RC,$(jqval .behind),$(jqval .merge_in_progress)" "error,2,0,true"
+  [ -e .git/MERGE_HEAD ]
+}
+
 # ---- ccm-ci-status ---------------------------------------------------------
 
 ci_green() {
@@ -1057,6 +1107,7 @@ merge_gate_passes_with_failed_advisory_check() {
   run "$BIN/ccm-merge-gate" 7
   check "$(jqval .pass),$RC,$(jqval '.ci.advisory[0].name')" "true,0,copilot-pull-request-reviewer"
 }
+
 
 
 # ---- ccm-ci-status --attribute (RV-165) -------------------------------------
