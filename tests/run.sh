@@ -5524,6 +5524,9 @@ skills_auto_ticket_follow_ups_filed_on_park() {
 # merge_owner: reeve Step 6 files nothing and records each item for Reeve.
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_follow_ups_kept_by_reeve() {
+  # A pipe into grep -q fails under pipefail on GNU sed and grep (CI's): grep
+  # exits at the first match and the writer gets EPIPE. So piped checks read
+  # all their input with grep -F >/dev/null.
   local s=$ROOT/skills/auto-ticket/SKILL.md c=$ROOT/skills/auto-ticket/autonomous-contract.md
   local r=$ROOT/skills/auto-ticket/follow-up-record.md missing='' entry n row
   [ -f "$r" ] || { check "missing $r" ""; return; }
@@ -5577,25 +5580,25 @@ null
   # Item 7: this change is RV-214; RV-213 is the design.
   grep -qF 'Why (RV-214, 2026-12; the design is RV-213)' "$r" || missing+=" ticket-ids"
   # Item 2: install order.
-  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^### Added' | grep -qF "only after Reeve's findings list (reeve#355) is deployed" || missing+=" changelog-order"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^### Added' | grep -F "only after Reeve's findings list (reeve#355) is deployed" >/dev/null || missing+=" changelog-order"
   grep -qF 'Without `merge_owner: reeve`, filing is unchanged' "$r" || missing+=" unchanged-otherwise"
   grep -qF -- '- Kept by Reeve (`merge_owner: reeve` only): {item} ({kind}{, {severity}}; from {step}; Follow-up key: {key})' "$s" || missing+=" summary"
   grep -qF 'under `merge_owner: reeve` only, `Kept by Reeve: {item}' "$c" || missing+=" parked-template"
   grep -qF 'Under `merge_owner: reeve` nothing is filed on any transport' "$c" || missing+=" park-step4"
   grep -qF 'Under `merge_owner: reeve` nothing is filed: every item is recorded in the run record for Reeve' "$c" || missing+=" invariant"
   # Severity and the feature kind reach the steps that write the items.
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'names the finding'"'"'s severity in brackets' || missing+=" review:severity"
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'starts with `feature:`' || missing+=" review:feature"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -F 'names the finding'"'"'s severity in brackets' >/dev/null || missing+=" review:severity"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -F 'starts with `feature:`' >/dev/null || missing+=" review:feature"
   grep -qF '(`feature:`), and a pre-existing finding' "$ROOT/agents/auto-review.md" || missing+=" agent:feature"
   # Item 4: kind and severity do not depend on finding_policy.
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'Under `limited`, findings below Critical do not change the verdict and go in `follow_ups:` as before, and each item still starts with its kind' || missing+=" review:limited-kind"
-  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'starts with `limited:`' || missing+=" review:limited-prefix"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -F 'Under `limited`, findings below Critical do not change the verdict and go in `follow_ups:` as before, and each item still starts with its kind' >/dev/null || missing+=" review:limited-kind"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -F 'starts with `limited:`' >/dev/null || missing+=" review:limited-prefix"
   grep -qF 'Under `limited` the verdict and the fixes follow the policy, but every `follow_ups:` item still starts with its kind and severity' "$ROOT/agents/auto-review.md" || missing+=" agent:limited"
   grep -qF 'so the run record'"'"'s `kind` and `severity` do not depend on the policy' "$c" || missing+=" contract:limited"
   grep -qF '**Severity in a follow-up.** Under either policy' "$c" || missing+=" contract:severity-either"
-  grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | grep -qF '(`feature:`)' || missing+=" pr-feedback:feature"
+  grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | grep -F '(`feature:`)' >/dev/null || missing+=" pr-feedback:feature"
   grep -qF '**Severity in a follow-up.**' "$c" || missing+=" contract:severity"
-  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | grep -qF 'kept by Reeve' || missing+=" changelog"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | grep -F 'kept by Reeve' >/dev/null || missing+=" changelog"
   check "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" "3.34.0"
   check "${missing# }" ""
 }
