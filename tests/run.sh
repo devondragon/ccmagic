@@ -5472,7 +5472,7 @@ skills_auto_ticket_follow_ups_filed_on_park() {
   local s=$ROOT/skills/auto-ticket/SKILL.md c=$ROOT/skills/auto-ticket/autonomous-contract.md
   local missing='' file_ln comment_ln template
   # Route-and-stop files the follow-ups (step 4) before it comments (step 5).
-  file_ln=$(grep -n '^4\. \*\*File the follow-ups\.\*\*' "$c" | head -1 | cut -d: -f1)
+  file_ln=$(grep -n '^4\. \*\*File or record the follow-ups\.\*\*' "$c" | head -1 | cut -d: -f1)
   comment_ln=$(grep -n '^5\. \*\*Comment the reason\*\*' "$c" | head -1 | cut -d: -f1)
   { [ -n "$file_ln" ] && [ -n "$comment_ln" ] && [ "$file_ln" -lt "$comment_ln" ]; } || missing+=" park-order"
   grep -qF 'with the same duplicate search by `Follow-up key:`' "$c" || missing+=" park-dedupe"
@@ -5498,7 +5498,7 @@ skills_auto_ticket_follow_ups_filed_on_park() {
   grep -qF 'A parked run does the same before route-and-stop posts its note.' "$s" && missing+=" old-park-sentence"
   grep -qF 'file the follow-ups (Step 6 *Follow-ups first*' "$s" || missing+=" route-and-stop-summary"
   grep -qF '| Any other tracker write fails (In Progress, In Review, Done, PR link, follow-up ticket), on any outcome, a park included | Not a park.' "$s" || missing+=" not-a-park"
-  grep -qF '**Follow-ups are filed on every outcome.**' "$c" || missing+=" invariant"
+  grep -qF '**Follow-ups are filed or recorded on every outcome.**' "$c" || missing+=" invariant"
   # Review of PR #125. 1: only a failed create goes unfiled.
   grep -qF 'Only a failed create lists the item as not filed, with the reason `create failed: {error}`; after a failed search or comment the item is still filed' "$c" || missing+=" park-failed-create-only"
   grep -qF 'A failed create, search, or comment is not a park reason' "$c" && missing+=" old-park-failure"
@@ -5539,6 +5539,7 @@ skills_follow_ups_kept_by_reeve() {
     '| `needs a decision:`, or a fix pass'"'"'s `declined: needs a decision:` | `decision` |' \
     '| `too large:`, or a fix pass'"'"'s `declined: too large:` | `too-large` |' \
     '| `feature:` | `feature` |' \
+    '| `limited:` (`finding_policy: limited`) | `pre-existing` |' \
     '| `too late: found on the last feedback pass:` | `pre-existing` |' \
     '| `optional:`, or a fix pass'"'"'s `declined: not a defect:` | `null` |'; do
     grep -qF -- "$row" "$r" || missing+=" kind-row[$row]"
@@ -5559,7 +5560,24 @@ null
   grep -qF 'Step 6 files no follow-up ticket on any outcome or transport' "$r" || missing+=" no-filing"
   grep -qF 'These parts do not run: the search of the team'"'"'s open tickets for the key' "$r" || missing+=" no-search"
   grep -qF 'is recorded with `"ticket": null`, `"reason": "kept by Reeve"`, its `key`' "$r" || missing+=" record-entry"
-  grep -qF 'An entry whose reason is `kept by Reeve` is not carried over' "$r" || missing+=" no-carry-over"
+  # Review of PR #130, item 1: a parked run's findings reach the merging run's record.
+  grep -qF 'Carry over every earlier record entry with the reason `kept by Reeve`' "$r" || missing+=" carry-over-kept"
+  grep -qF 'Several earlier entries with one `key` are one item: keep the newest.' "$r" || missing+=" carry-over-dedupe"
+  grep -qF 'Drop a carried-over item when a step of this run raised the same key (this run'"'"'s entry replaces it), or as `fixed since run {earlier run_id}`' "$r" || missing+=" carry-over-drop"
+  grep -qF 'parked or not' "$r" || missing+=" carry-over-parked"
+  grep -qF 'A PR closed without merging loses the findings its runs recorded' "$r" || missing+=" closed-pr"
+  grep -qF 'is not carried over: Reeve already has it' "$r" && missing+=" old-no-carry-over"
+  # Item 3: only real findings go in the record under merge_owner: reeve.
+  grep -qF '`follow_ups` leaves out every item with `kind: null` (an `optional:` item, a `declined: not a defect:` item) and every item whose reason starts with `fixed later in this run`, `fixed since run`, or `duplicate of`' "$r" || missing+=" real-findings-only"
+  grep -qF 'An `already filed` or `already a ticket` item stays in the record with its ticket id' "$r" || missing+=" keep-promoted"
+  grep -qF 'under `merge_owner: reeve` only real findings, as `${CLAUDE_SKILL_DIR}/follow-up-record.md` says' "$s" || missing+=" skill-real-findings"
+  # Item 5: severity of a decline and of a systemic group.
+  grep -qF 'only when that pass had `fix_source: review`; a decline from any other fix source has `severity: null`' "$r" || missing+=" severity-decline"
+  grep -qF 'An item for a `systemic:` group takes the highest severity in the group.' "$r" || missing+=" severity-systemic"
+  # Item 7: this change is RV-214; RV-213 is the design.
+  grep -qF 'Why (RV-214, 2026-12; the design is RV-213)' "$r" || missing+=" ticket-ids"
+  # Item 2: install order.
+  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^### Added' | grep -qF "only after Reeve's findings list (reeve#355) is deployed" || missing+=" changelog-order"
   grep -qF 'Without `merge_owner: reeve`, filing is unchanged' "$r" || missing+=" unchanged-otherwise"
   grep -qF -- '- Kept by Reeve (`merge_owner: reeve` only): {item} ({kind}{, {severity}}; from {step}; Follow-up key: {key})' "$s" || missing+=" summary"
   grep -qF 'under `merge_owner: reeve` only, `Kept by Reeve: {item}' "$c" || missing+=" parked-template"
@@ -5569,6 +5587,12 @@ null
   grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'names the finding'"'"'s severity in brackets' || missing+=" review:severity"
   grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'starts with `feature:`' || missing+=" review:feature"
   grep -qF '(`feature:`), and a pre-existing finding' "$ROOT/agents/auto-review.md" || missing+=" agent:feature"
+  # Item 4: kind and severity do not depend on finding_policy.
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'Under `limited`, findings below Critical do not change the verdict and go in `follow_ups:` as before, and each item still starts with its kind' || missing+=" review:limited-kind"
+  grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | grep -qF 'starts with `limited:`' || missing+=" review:limited-prefix"
+  grep -qF 'Under `limited` the verdict and the fixes follow the policy, but every `follow_ups:` item still starts with its kind and severity' "$ROOT/agents/auto-review.md" || missing+=" agent:limited"
+  grep -qF 'so the run record'"'"'s `kind` and `severity` do not depend on the policy' "$c" || missing+=" contract:limited"
+  grep -qF '**Severity in a follow-up.** Under either policy' "$c" || missing+=" contract:severity-either"
   grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | grep -qF '(`feature:`)' || missing+=" pr-feedback:feature"
   grep -qF '**Severity in a follow-up.**' "$c" || missing+=" contract:severity"
   section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | grep -qF 'kept by Reeve' || missing+=" changelog"
