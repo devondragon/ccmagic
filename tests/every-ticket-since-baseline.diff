@@ -497,7 +497,7 @@
 +| `ccm-ci-status` says `conflicting` | The first time: merge the base, resolve any conflict with one fix pass, validate, push, wait for CI again, re-review (Step 4c, `base-sync.md`). After that, or when the merge fails → route-and-stop (step `ci-wait`). A conflict fix pass that fails is undone with the `abort` mode of `ccm-base-sync` (a reset to the HEAD before the merge) before the park; if even that fails, the next run's `sync` undoes it before any work. |
 +| `validate` → `needs-human` whose reason starts with `environment:` (missing Node dependencies that `ccm-validate` could not install), or does not start with `failed:` (a crash, no handshake) | route-and-stop (stage `validate`) without a fix pass. |
 +| `validate` → `needs-human` whose reason starts with `failed:`, however environmental the failure looks | Step 4b's fix passes, then route-and-stop if validation still fails. Never go on to finish. |
-+| A failed test check whose files pass when `ccm-validate` reruns them, or that fails again while CI passed on the same pushed, clean head (`ccm-validate` with `--ci-confirm` says `ci-green`) | Not a park: validate returns `done` naming the files (RV-166), and the run goes on to 4c. A rerun that fails with CI red, absent, still running at the bound, or not yet run on the head (unpushed or uncommitted code) stays `failed:`. |
++| A failed test check whose files pass when `ccm-validate` reruns them, or that fails again while CI passed on the same pushed, clean head (untracked sandbox files do not count, RV-227; `ccm-validate` with `--ci-confirm` says `ci-green`) | Not a park: validate returns `done` naming the files (RV-166), and the run goes on to 4c. A rerun that fails with CI red, absent, still running at the bound, or not yet run on the head (unpushed or uncommitted code) stays `failed:`. |
 +| `ccm-finish-guard` refuses the finish step (the hook denies the `auto-finish` call, or the finish step returns `finish guard (...)`) | route-and-stop (stage `validate`, `review-ticket`, or `base-sync`, as the denial names); nothing is merged or handed off. |
  | `pr-feedback` → `needs-human` (genuine reviewer tie) | route-and-stop (stage `pr-feedback`). |
  | Local `/ccmagic:validate` can't be made green within the bounded attempts | route-and-stop (reason: validation failures). |
@@ -632,7 +632,7 @@
 +`judged_head` is the PR head the screenshots were taken from (`none` when the harness never ran). `visual_results:` has one line per criterion it was sent; it is empty unless `harness: ran`. A visual report that is missing, unparseable, or lacks `harness:` or `visual_results:` is the one exception to the missing-handshake rule below: the orchestrator treats it as `harness: could-not-start: visual step returned no report`, takes the harness down, lists the criteria on the UAT checklist, and continues, since a visual criterion is never a reason to park (§4). An evidence failure never changes a judgment.
  
 -When a check fails, the validate step's report carries a `failures:` section just before its handshake, and its `reason` starts with `failed:`. The orchestrator copies the section into a validate fix pass's `findings_to_fix:`:
-+A validate `done` has one of four reasons: `validation passed`, `no checks configured`, `validation passed; test passed only on rerun: {files}`, or `local tests failed, CI passed on {sha7}: {files}` (RV-166). `ccm-validate` reruns a failed test check once (only the failed files for vitest and jest, the whole command otherwise); when the rerun fails too and it is the only failed check, `ccm-validate` with `--ci-confirm` decides: CI green on the pushed head, with a clean working tree, at least one counted check that ran and passed, and no failed `ci.ignore` check, makes the step `done`, and anything else leaves it `failed:`. The last two reasons go into the run summary's "Key autonomous decisions", and neither counts as validate passing for the RV-165 red-CI hand-off.
++A validate `done` has one of four reasons: `validation passed`, `no checks configured`, `validation passed; test passed only on rerun: {files}`, or `local tests failed, CI passed on {sha7}: {files}` (RV-166). `ccm-validate` reruns a failed test check once (only the failed files for vitest and jest, the whole command otherwise); when the rerun fails too and it is the only failed check, `ccm-validate` with `--ci-confirm` decides: CI green on the pushed head, with a clean working tree (no tracked change, and no untracked file other than one git ignores or a sandbox path that the validate skill's step 2C lists, RV-227), at least one counted check that ran and passed, and no failed `ci.ignore` check, makes the step `done`, and anything else leaves it `failed:`. The last two reasons go into the run summary's "Key autonomous decisions", and neither counts as validate passing for the RV-165 red-CI hand-off.
 +
 +A validate `needs-human` has one of two reasons. `environment:` means `ccm-validate` found the root `package.json`'s dependencies missing and could not install them (no lockfile, the lockfile's tool missing, or the install failing or timing out), so no check ran; there is no `failures:` section, and the orchestrator parks without a fix pass. `failed:` means a check ran and failed. When a check fails, the validate step's report carries a `failures:` section just before its handshake, and its `reason` starts with `failed:`. The orchestrator copies the section into a validate fix pass's `findings_to_fix:`:
  
@@ -1474,7 +1474,7 @@
  For each check with `status: planned`, in the listed order:
  
  ```bash
-@@ -37,7 +51,58 @@ For each check with `status: planned`, in the listed order:
+@@ -37,7 +51,60 @@ For each check with `status: planned`, in the listed order:
  
  Give each call the maximum Bash tool timeout (600000 ms). One call per check keeps each under the tool's 10-minute limit; the script enforces its own `validate_timeout_seconds` limit (default 540, which leaves room to report before the tool's limit) and reports a check that hits it as `failed` with reason "timed out". If the output has a `note`, no `timeout` binary was found and the checks ran unbounded; repeat the note in the report. If the Bash call itself times out and prints no JSON, count that check as failed with reason "timed out".
  
@@ -1527,14 +1527,16 @@
 +"${CLAUDE_PLUGIN_ROOT}/bin/ccm-validate" --ci-confirm
 +```
 +
-+It prints `{status, reason, head, ci, call_again?}`. Exit 6 (`ci-pending`, `call_again: true`) means CI on the head is still running: make the identical call again, until another code. The total wait is bounded by `validate_timeout_seconds` across calls, so do not count calls yourself. Then:
++It prints `{status, reason, head, ci, sandbox_untracked?, call_again?}`. Exit 6 (`ci-pending`, `call_again: true`) means CI on the head is still running: make the identical call again, until another code. The total wait is bounded by `validate_timeout_seconds` across calls, so do not count calls yourself. Then:
 +
-+- `ci-green` (exit 0): the working tree is clean, `HEAD` is the pull request's head, CI passed on it, at least one counted check ran and passed (not all skipped), and no check that `.reeve/policy.yml` lists under `ci.ignore` failed (the test job may be one of them). CI is the result for the test check: see the autonomous handshake below.
-+- `ci-not-green` (CI failed, timed out, is absent, could not be read, is green only because a failed `ci.ignore` check was set aside, or skipped every counted check) or `not-applicable` (uncommitted or untracked changes, no readable pull request, or `HEAD` not pushed yet, so CI never ran on this code), both exit 1: the test check stays failed. Add the `reason` to its `failures:` entry.
++The rule's inputs are the working tree, `HEAD`, the branch's pull request, and CI on that head. The working tree is clean when it has no tracked change (staged or not) and every untracked file is ignored by git, is a sandbox path at the repository root, or is not a regular file or symlink (a sandbox's `/dev/null` mount over a dotfile). The sandbox paths are the mount points Claude Code's sandbox creates in a Cyrus worktree: the files `.gitconfig`, `.gitmodules`, `.bashrc`, `.bash_profile`, `.zshrc`, `.zprofile`, `.profile`, `.ripgreprc`, and `.mcp.json`, and anything under `.vscode/`, `.idea/`, `.claude/`, `.husky/`, `.cargo/`, `.devcontainer/`, `.yarn/`, and `.mvn/` (RV-227). Any other untracked file is in the repository's own source paths and makes the tree dirty; `sandbox_untracked` lists the files set aside.
++
++- `ci-green` (exit 0): the working tree is clean (above), `HEAD` is the pull request's head, CI passed on it, at least one counted check ran and passed (not all skipped), and no check that `.reeve/policy.yml` lists under `ci.ignore` failed (the test job may be one of them). CI is the result for the test check: see the autonomous handshake below.
++- `ci-not-green` (CI failed, timed out, is absent, could not be read, is green only because a failed `ci.ignore` check was set aside, or skipped every counted check) or `not-applicable` (a tracked change or an untracked file outside the sandbox paths, no readable pull request, or `HEAD` not pushed yet, so CI never ran on this code), both exit 1: the test check stays failed. Add the `reason` to its `failures:` entry.
  
  ### 3. Optional checks (interactive only)
  
-@@ -49,7 +114,7 @@ These are outside the script and never change the verdict. Offer them in interac
+@@ -49,7 +116,7 @@ These are outside the script and never change the verdict. Offer them in interac
  
  ## Validation Report Format
  
@@ -1543,7 +1545,7 @@
  
  ```markdown
  # Validation Report
-@@ -95,7 +160,7 @@ Timestamp: [ISO 8601 timestamp]
+@@ -95,7 +162,7 @@ Timestamp: [ISO 8601 timestamp]
  ## Smart Features
  
  ### 1. Auto-fix Mode (interactive only)
@@ -1552,7 +1554,7 @@
  ```bash
  # Auto-fix linting
  eslint --fix
-@@ -125,10 +190,12 @@ Commands and the time limit come from flat keys in the `ccmagic.local.md` frontm
+@@ -125,10 +192,12 @@ Commands and the time limit come from flat keys in the `ccmagic.local.md` frontm
  ---
  validate_lint: npm run lint:strict   # overrides detection
  validate_types: none                 # disables the check
@@ -1566,7 +1568,7 @@
  Keys: `validate_format`, `validate_lint`, `validate_types`, `validate_test`, `validate_build`, `validate_timeout_seconds`. See `docs/ccmagic.local.md.example`.
  
  ## Integration with Other Commands
-@@ -160,19 +227,21 @@ Autonomous mode is ON when the first present signal (in priority order) resolves
+@@ -160,19 +229,21 @@ Autonomous mode is ON when the first present signal (in priority order) resolves
  
  Absent all three, run the interactive path exactly as documented above.
  
