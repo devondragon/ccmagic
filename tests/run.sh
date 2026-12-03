@@ -88,9 +88,12 @@ run() {
   OUT=$("$@" 2>"$T/stderr") && RC=0 || RC=$?
 }
 
+# The command reaches jq through a file: Linux caps one exec argument at 128 KB
+# (MAX_ARG_STRLEN), and a long run summary can pass that.
 hook() {
   local input
-  input=$(jq -n --arg c "$1" --arg a "${2:-}" --arg cwd "$PWD" \
+  printf '%s' "$1" >|"$T/hook-command"
+  input=$(jq -n --rawfile c "$T/hook-command" --arg a "${2:-}" --arg cwd "$PWD" \
     '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd} + (if $a == "" then {} else {agent_type: $a} end)')
   OUT=$(printf '%s' "$input" | "${HOOK_BASH:-bash}" "$HOOKS/pre-tool-use-guard.sh" 2>"$T/stderr") && RC=0 || RC=$?
 }
