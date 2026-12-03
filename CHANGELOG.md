@@ -2,6 +2,14 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.35.0] - 2026-12
+
+Upgrade Reeve first: install this release on a server where Reeve dispatches runs only after Reeve's change for RV-221 (devondragon/reeve#371) is deployed there. That Reeve keeps a follow-up item up to 600 characters. An older Reeve cuts every item at 300, and a decision item in the new form is usually longer. When `B:` starts within the first 300 characters, the older Reeve shows the item's options with no recommendation, cut off where the 300 ends, and drops the closing parenthesis of the last option's `(cost: ...)`; auto-decide then answers none of them. When `B:` starts past 300, it shows its two generic options with no recommendation, as before this release.
+
+### Changed
+
+- A `needs a decision:` follow-up now names concrete lettered options, each with its cost, and a recommendation, on one line (RV-221): `needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (cost: {cost}). B: {option} (cost: {cost}). Recommended: {letter}. {why, in one sentence}`. Reeve builds a decision question from the item's text alone and uses the item's own options only when it has lettered `A:` or `(A)` markers and a `Recommended:` naming one of them; otherwise it shows two generic options ("make the change", "keep the current behavior") with no recommendation. On cclens3 every decision finding hit that fallback (CC3-32), so the owner could not tell what the change was, and Reeve's auto-decide, which answers only a question with a recommendation, could answer none of them. Each option names a concrete change or a concrete keep, never "make the change" alone; `C:` and `D:` are added only for real extra options, never `E:` or later; no other option marker (any capital A to F after a space, `(`, `;`, or `,`, followed by `)` or `:` and a space) or the word "recommend" appears elsewhere on the line; and the item stays under 500 characters. The form is in contract §11, *Decision follow-ups*, and in `review-ticket`'s *Autonomous mode*, `pr-feedback`'s deferrals (without the severity), and the `auto-review` agent. A fix pass's `declined: needs a decision:` item writes its reason the same way, and Step 6 files a decision follow-up from the item's own options and recommendation when it gives them.
+
 ## [3.34.1] - 2026-12
 
 ### Fixed

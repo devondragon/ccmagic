@@ -51,6 +51,8 @@ Every other item is recorded with `"ticket": null`, `"reason": "kept by Reeve"`,
 {"item": "pre-existing: [High] src/net/abuse.ts:41 ipMatchesCIDR accepts a prefix over 32", "step": "review-ticket", "ticket": null, "reason": "kept by Reeve", "key": "AbuseManager.ipMatchesCIDR", "kind": "pre-existing", "severity": "high"}
 ```
 
+A `decision` item keeps the one-line form of contract §11's *Decision follow-ups* (the problem, `A:` and `B:` options each with `(cost: ...)`, and `Recommended: {letter}. {why}`): Reeve builds its decision question from that text alone, with those options and that recommendation, and its auto-decide answers only a question with a recommendation.
+
 `kept by Reeve` is a known don't-file reason. The summary's Follow-ups section, and the parked note's Follow-ups line, list each such item as `Kept by Reeve: {item} ({kind}{, {severity}}; from {step}; Follow-up key: {key})`. A tracker write is never needed for one, so nothing here can fail the run.
 
 Without `merge_owner: reeve`, filing is unchanged; the entries carry `kind` and `severity` all the same.
