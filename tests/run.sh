@@ -5730,14 +5730,90 @@ skills_hooks_only_accept_tasks_done() {
 +#     gets committed after the review, moving the PR head off the reviewed
 +#     commit, and a merge gate bound to that head parks the PR (AIE-321).
 +#     Interactive: allowed.
++#   Run record spec_delta: a \`gh pr comment\`, \`gh pr edit\`, \`gh pr create\`,
++#     \`gh issue comment\`, or \`gh api\` whose body (in the command, as a heredoc
++#     or an argument, or in a --body-file, -F, --input, or body=@ file) holds a
++#     version 2 run record ({\"ccmagic\": {\"version\": 2, ...}}) without an
++#     \`openspec\` key, for a PR whose base has openspec/specs/. The guard runs
++#     \`ccm-spec-delta record HEAD_SHA BASE\` (BASE the PR's base branch, read
++#     with \`gh pr view\`); when it names an archive folder and the record's
++#     \`spec_delta\` is missing or different, the post is denied, so Reeve's gate
++#     never parks the PR with spec-mismatch for a key the run left out (RD-174).
++#     Autonomous and interactive alike. Fails open: when the record, the
++#     base, or the script's answer cannot be read, the post goes ahead and
++#     Reeve's gate still checks it.
 +is_record=false
 +has 'ccm-review-route[^;&|]*[[:space:]]--record([[:space:]=]|\$)' && is_record=true
++# A post that may carry a run record: checked below once the body is read.
++is_post=false
++has \"\${seg}\${envs}gh[[:space:]]+(pr[[:space:]]+(comment|edit|create)|issue[[:space:]]+comment|api)([[:space:]]|\$)\" && is_post=true
 -if [ \"\$is_merge\$is_push\$is_add\$is_commit\" = falsefalsefalsefalse ]; then
-+if [ \"\$is_merge\$is_push\$is_add\$is_commit\$is_record\" = falsefalsefalsefalsefalse ]; then
++if [ \"\$is_merge\$is_push\$is_add\$is_commit\$is_record\$is_post\" = falsefalsefalsefalsefalsefalse ]; then
 +# ---- review stats (autonomous only) ----------------------------------------
 +
 +if [ \"\$is_record\" = true ] && [ \"\$autonomous\" = true ] && ! has 'ccm-review-route[^;&|]*[[:space:]]--local([[:space:]]|\$)'; then
 +  deny \"ccmagic: an autonomous run records review stats with --local (ccm-review-route --record NAME=N,... --local), so the tracked context/review-stats.json stays unmodified. A modified tracked file gets committed after the review and moves the PR head off the commit the review names.\"
++fi
++
++# ---- run record spec_delta -------------------------------------------------
++
++# post_text: the text a post command sends: the command itself (a heredoc body
++# is part of it), the same with \\\" and \\\\ unescaped when the record sits in a
++# double-quoted argument, and every body file it names.
++post_text() {
++  local f
++  printf '%s\\n' \"\$cmd\"
++  if has '\\\\\"ccmagic\\\\\"'; then printf '%s' \"\$cmd\" | perl -pe 's/\\\\([\"\\\\])/\$1/g'; echo; fi
++  while IFS= read -r f; do
++    [ -n \"\$f\" ] && [ \"\$f\" != - ] && [ -f \"\$f\" ] && [ -r \"\$f\" ] && cat -- \"\$f\" && echo
++  done < <(printf '%s' \"\$cmd\" | perl -ne '
++    while (/(?:--body-file|--input|(?<![\\w-])-F)(?:=|\\s+)([\"\\x27]?)([^\\s\"\\x27;&|]+)\\1/g) { print \"\$2\\n\" }
++    while (/\\bbody=@([\"\\x27]?)([^\\s\"\\x27;&|]+)\\1/g) { print \"\$2\\n\" }')
++}
++
++# run_records: every version 2 run record in the post, one compact JSON object
++# per line. Text that does not parse is skipped.
++run_records() {
++  local text chunk
++  text=\$(post_text 2>/dev/null)
++  case \$text in *'\"ccmagic\"'*) ;; *) return 0 ;; esac
++  while IFS= read -r -d '' chunk; do
++    jq -c -n 'input | select(type == \"object\" and (.ccmagic | type) == \"object\" and .ccmagic.version == 2)' <<<\"\$chunk\" 2>/dev/null || true
++  done < <(printf '%s' \"\$text\" | perl -0777 -ne 'while (/\\{\\s*\"ccmagic\"\\s*:/g) { print substr(\$_, \$-[0]), \"\\0\" }')
++}
++
++if [ \"\$is_post\" = true ]; then
++  while IFS= read -r rec; do
++    [ -n \"\$rec\" ] || continue
++    # A Reeve spec ticket's record carries an \`openspec\` key and no
++    # spec_delta; a record without a PR or a head binds to nothing to check.
++    jq -e '.ccmagic | has(\"openspec\") | not' <<<\"\$rec\" >/dev/null || continue
++    rec_head=\$(jq -r '.ccmagic.head_sha // empty | strings' <<<\"\$rec\")
++    rec_pr=\$(jq -r '.ccmagic.pr // empty | numbers' <<<\"\$rec\")
++    rec_repo=\$(jq -r '.ccmagic.repo // empty | strings' <<<\"\$rec\")
++    { [ -n \"\$rec_head\" ] && [ -n \"\$rec_pr\" ]; } || continue
++    git rev-parse --verify --quiet \"\$rec_head^{commit}\" >/dev/null 2>&1 || continue
++    base_name=\$(gh pr view \"\$rec_pr\" \${rec_repo:+--repo \"\$rec_repo\"} --json baseRefName -q .baseRefName 2>/dev/null) || continue
++    [ -n \"\$base_name\" ] || continue
++    base_ref=\"\"
++    for r in \"origin/\$base_name\" \"\$base_name\"; do
++      if git rev-parse --verify --quiet \"\$r^{commit}\" >/dev/null 2>&1; then base_ref=\$r; break; fi
++    done
++    [ -n \"\$base_ref\" ] || continue
++    # The rule applies only when the base has openspec/specs/ (SKILL.md Step 6).
++    grep -q '/spec\\.md\$' < <(git ls-tree -r --name-only \"\$base_ref\" -- openspec/specs 2>/dev/null) || continue
++    sd=\$(\"\$bin/ccm-spec-delta\" record \"\$rec_head\" \"\$base_ref\" 2>/dev/null) || continue
++    want=\$(jq -r '.spec_delta // empty | strings' <<<\"\$sd\" 2>/dev/null)
++    [ -n \"\$want\" ] || continue
++    have=\$(jq -r 'if .ccmagic | has(\"spec_delta\") then (.ccmagic.spec_delta | tostring) else \"\" end' <<<\"\$rec\")
++    [ \"\$have\" = \"\$want\" ] && continue
++    if [ -z \"\$have\" ]; then
++      why=\"has no spec_delta key\"
++    else
++      why=\"has \\\"spec_delta\\\": \\\"\$have\\\"\"
++    fi
++    deny \"ccmagic: the run record for PR #\$rec_pr \$why, but the PR head \${rec_head:0:7} adds the archive folder \$want (ccm-spec-delta record \$rec_head \$base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \\\"spec_delta\\\": \\\"\$want\\\" as the last key inside ccmagic, right after follow_ups, and post again.\"
++  done < <(run_records)
 +fi
 +
 -      deny \"ccmagic: autonomous runs never force-push (target: \${target:-unknown}). If the branch has diverged, rebase onto the remote (git pull --rebase) and push normally; if that conflicts, return needs-human.\"
