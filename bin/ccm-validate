@@ -120,6 +120,20 @@
 #                      ci.ignore check, or had every counted check skipped
 #   not-applicable  1  uncommitted or untracked changes, no readable pull
 #                      request, or HEAD not pushed: CI never ran on this code
+# The clean-tree input (RV-227): the tree is clean when `git status` shows no
+# tracked change (staged or not) and every untracked file is one of these:
+#   - ignored by git (.gitignore, .git/info/exclude, core.excludesFile): never
+#     listed, since --exclude-standard leaves it out;
+#   - a sandbox path at the repository root, which Claude Code's sandbox
+#     creates as mount points in the working directory: the files
+#     CI_SANDBOX_FILES and anything under the directories CI_SANDBOX_DIRS
+#     below (the list Reeve's Cyrus patch pre-creates, apply-refine-patch.cjs);
+#   - not a regular file or symlink (a /dev/null device mount over a dotfile).
+# Any other untracked file is in the repository's own source paths and makes
+# the tree dirty, as does any tracked change: the answer is not-applicable,
+# and its reason names up to 5 of those paths. The untracked files set aside
+# as sandbox paths are listed in `sandbox_untracked` (absent when none), on
+# every answer after the tree check.
 # The wait goes through `ccm-ci-status --watch` with the wait key
 # validate-ci-<HEAD> and a deadline of validate_timeout_seconds (rounded up to
 # whole minutes) across repeated calls. `ci` is ccm-ci-status's JSON.
@@ -278,18 +292,49 @@ fi
 
 # ---- --ci-confirm: CI on the same head (RV-166) ----------------------------
 
+# Sandbox paths at the repository root that an untracked file may sit at or
+# under without making the tree dirty for --ci-confirm (header, RV-227).
+CI_SANDBOX_FILES=".gitconfig .gitmodules .bashrc .bash_profile .zshrc .zprofile .profile .ripgreprc .mcp.json"
+CI_SANDBOX_DIRS=".vscode .idea .claude .husky .cargo .devcontainer .yarn .mvn"
+
 # ci_answer STATUS REASON [CI_JSON] [CALL_AGAIN]: print the --ci-confirm result.
 ci_answer() {
   # shellcheck disable=SC2016 # jq variables, expanded by jq
   jq -n --arg st "$1" --arg r "$2" --arg head "${ci_head:-}" --argjson ci "${3:-null}" --argjson again "${4:-false}" \
+    --arg sb "${ci_sandbox:-}" \
     '{status: $st, reason: $r, head: (if $head == "" then null else $head end), ci: $ci}
+     + (if $sb == "" then {} else {sandbox_untracked: ($sb | split("\n") | map(select(. != "")))} end)
      + (if $again then {call_again: true} else {} end)'
+}
+
+# ci_tree_check: sort the untracked, not ignored files into ci_sandbox (sandbox
+# paths and non-regular files) and ci_source (everything else), one per line.
+ci_tree_check() {
+  local f top
+  ci_sandbox="" ci_source=""
+  while IFS= read -r -d '' f; do
+    top=${f%%/*}
+    if [ "$top" != "$f" ] && [[ " $CI_SANDBOX_DIRS " == *" $top "* ]]; then
+      ci_sandbox+="$f"$'\n'
+    elif [ "$top" = "$f" ] && [[ " $CI_SANDBOX_FILES $CI_SANDBOX_DIRS " == *" $f "* ]]; then
+      ci_sandbox+="$f"$'\n'
+    elif [ ! -L "$f" ] && [ ! -f "$f" ]; then
+      ci_sandbox+="$f"$'\n'
+    else
+      ci_source+="$f"$'\n'
+    fi
+  done < <(git ls-files -z --others --exclude-standard)
 }
 
 if [ "$mode" = ci ]; then
   ci_head=$(git rev-parse HEAD)
-  if [ -n "$(git status --porcelain)" ]; then
-    ci_answer not-applicable "the working tree has uncommitted or untracked changes, so CI on the pushed head did not test the code that failed locally"
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    ci_answer not-applicable "the working tree has uncommitted changes to tracked files, so CI on the pushed head did not test the code that failed locally"
+    exit 1
+  fi
+  ci_tree_check
+  if [ -n "$ci_source" ]; then
+    ci_answer not-applicable "the working tree has untracked files outside the sandbox paths ($(printf '%s' "$ci_source" | awk 'NR <= 5 { printf "%s%s", (NR > 1 ? ", " : ""), $0 }')), so CI on the pushed head did not test the code that failed locally"
     exit 1
   fi
   if ! ci_pr=$(gh pr view --json number,headRefOid 2>/dev/null) || [ -z "$ci_pr" ]; then
