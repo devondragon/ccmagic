@@ -2772,6 +2772,7 @@ validate_ci_confirm_submodule_untracked_content_is_not_applicable() {
 validate_ci_confirm_ls_files_failure_is_not_applicable() {
   ci_head_pr
   mkdir -p "$T/gitbin"
+  # shellcheck disable=SC2016 # $1 and $@ belong to the generated stub, not this shell.
   printf '#!/bin/sh
 [ "$1" = ls-files ] && exit 128
 exec %s "$@"
