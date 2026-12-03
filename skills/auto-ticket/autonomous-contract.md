@@ -421,7 +421,7 @@ In an **orchestrated** run (the grounding block carries `orchestrator: auto-tick
 | `set_state(In Review \| Done \| merge_handoff_state)` | Report it in the handshake's `requested_state:`. | Applies it after the step returns (mcp), or relays it as `Requested state:` (prompt-relay). |
 | `comment(ticket, body)` | Skip. Put anything the ticket should carry (for example finish-ticket's closing or hand-off comment) in the step's final report. | Posts its run summary to the ticket in Step 6 (mcp). |
 | `link_pr(url)` | Skip; the PR URL is in the handshake's `reason` (work-ticket). | Links the PR to the ticket after the work step (mcp). |
-| `file_followup(desc)` | Record a short description in `follow_ups:`, one finding per item, naming the options when the item needs a decision; reply to a deferred PR thread through `ccm-pr-reply` with `--ticket requested`. | Searches for an earlier ticket on the same finding first, then files it with a `Follow-up key:` line, comments on the existing one, or lists it with a reason (its *Follow-ups* rule). A filed description has the decision shape (`**q1.**` questions, lettered options, a `Recommended:` line; filed in the tracker's decision state) or the change shape (a `Goal:` line, `## Change` naming the file, `## Out of scope`, and `## Acceptance criteria` whose items check only that change), checked with `ccm-followup-check` (its *Follow-up descriptions* rule). It does this on every outcome, a park included, before the summary or parked note is posted, and also for items an earlier run on the ticket or PR left unfiled. |
+| `file_followup(desc)` | Record a short description in `follow_ups:`, one finding per item, in the §11 *Decision follow-ups* form (lettered options with costs and a `Recommended:` part) when the item needs a decision; reply to a deferred PR thread through `ccm-pr-reply` with `--ticket requested`. | Searches for an earlier ticket on the same finding first, then files it with a `Follow-up key:` line, comments on the existing one, or lists it with a reason (its *Follow-ups* rule). A filed description has the decision shape (`**q1.**` questions, lettered options, a `Recommended:` line; filed in the tracker's decision state) or the change shape (a `Goal:` line, `## Change` naming the file, `## Out of scope`, and `## Acceptance criteria` whose items check only that change), checked with `ccm-followup-check` (its *Follow-up descriptions* rule). It does this on every outcome, a park included, before the summary or parked note is posted, and also for items an earlier run on the ticket or PR left unfiled. |
 
 Needs-human parking is already the orchestrator's (§4). Comments on the PR (`gh pr comment`, `ccm-post-review`, `ccm-pr-reply`) are not tracker writes and stay in the steps. A sub-skill invoked without a grounding block (interactive or standalone autonomous) keeps its full tracker behavior; this section changes nothing there.
 
@@ -464,13 +464,33 @@ A `[fix-now]` item becomes a follow-up instead only for one of these reasons, an
 
 - `pre-existing:` the finding is on lines the PR did not touch (`pre_existing: true`);
 - `out of scope:` the fix is work outside the ticket's scope; name what the ticket does not cover;
-- `needs a decision:` the fix needs an owner to choose between options;
+- `needs a decision:` the fix needs an owner to choose between options; the item names the options, their costs, and a recommendation (*Decision follow-ups* below);
 - `too large:` the fix is too large for this PR; say what makes it large (the files or modules it would touch, a migration, a redesign);
 - `too late: found on the last feedback pass` (below).
 
 One more kind is never a `[fix-now]` item, since it is planned work and not a defect fix: `feature:`, new behavior or a scope gap the ticket does not ask for (a missing capability, an unhandled use case), as against `out of scope:`, a fix to existing behavior outside the ticket.
 
 **Severity in a follow-up.** Under either policy, a review `follow_ups:` item names its finding's severity in brackets right after its kind (`pre-existing: [High] src/a.ts:12 ...`, `too late: found on the last feedback pass: [Medium] ...`): `[Critical]`, `[High]`, `[Medium]`, or `[Low]` in a DEEP report, `[CRITICAL]`, `[WARNING]`, or `[INFO]` in a QUICK one. An `optional:` item needs none. The orchestrator's Step 6 maps each item's kind and severity to the run record's `kind` and `severity` (`skills/auto-ticket/follow-up-record.md`); under `merge_owner: reeve` it records every item for Reeve and files nothing.
+
+**Decision follow-ups.** A `needs a decision:` item states the choice so the owner can make it without reading the code, and so Reeve can show it as a question with the item's own options and recommendation and its auto-decide can answer it (RV-221). Without lettered options and a `Recommended:` part, Reeve falls back to two generic options ("make the change", "keep the current behavior") with no recommendation, which neither says what the change is nor lets auto-decide act. The item is one line, in this form:
+
+`needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (cost: {cost}). B: {option} (cost: {cost}). Recommended: {letter}. {why, in one sentence}`
+
+- Each option names a concrete change (what changes, and where) or a concrete keep (what stays as it is, and what that leaves open). "Make the change", "fix it", or "keep the current behavior" alone is not an option.
+- The letters run `A:`, `B:`, in order from A, at least two. Add `C:` only for a real third option, and stop at `D:`.
+- `cost:` says what choosing the option costs: code to write and keep, latency, a migration, behavior users lose, or a risk left open.
+- `Recommended:` names one of the options, and the sentence after it says why.
+- No other `A:` to `F:` or `(A)` to `(F)` appears on the line, and the word "recommend" appears only in the `Recommended:` part: Reeve reads those as option markers and as the recommendation.
+- The item stays on one line and under 500 characters (Reeve keeps the first 600). When it runs long, shorten the problem and the costs, never the letters or the `Recommended:` part.
+- `[{severity}]` is the review's bracketed severity (*Severity in a follow-up* above). An item from a step with no severity (pr-feedback) leaves it out.
+
+A fix pass's `declined: needs a decision: {id/title} at {file}:{line}: {why}` item writes `{why}` the same way: the problem, the lettered options with their costs, and `Recommended:`. Under `merge_owner: reeve` Step 6 records the item as written; otherwise it files the item's options and recommendation as the follow-up's `**q1.**` question.
+
+Example:
+
+```text
+needs a decision: [Medium] src/api/index.ts:40 Every API request reloads the whole search index from disk. A: cache the index per process and reload it when the file changes (cost: about 40 lines and a file watcher). B: keep reloading on each request (cost: about 200 ms per request). C: build the index once at startup and require a restart after edits (cost: stale results until a restart). Recommended: A. Request latency matters more here than the extra code.
+```
 
 **The review verdict under `fix-now`.** `review-ticket` returns `fixable-findings` only when at least one `[fix-now]` item, CRITICAL finding, or fixable missing-AC item is left to fix, and `clean` otherwise, optional items included. It lists each `[fix-now]` item in its report in full, as it lists a CRITICAL finding (id, severity, file and line, detail, suggestion, and `systemic:` and **Reproduction** when present), with `[fix-now]` at the start of its title, so the fix pass can act on it. Each of its `follow_ups:` items starts with one of the kinds above.
 

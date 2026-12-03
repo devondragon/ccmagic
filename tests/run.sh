@@ -5613,7 +5613,8 @@ null
   grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | qgrep -F '(`feature:`)' || missing+=" pr-feedback:feature"
   grep -qF '**Severity in a follow-up.**' "$c" || missing+=" contract:severity"
   section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | qgrep -F 'kept by Reeve' || missing+=" changelog"
-  check "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" "3.34.0"
+  # The plugin is at this release or a later one.
+  check "$(printf '%s\n' 3.34.0 "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" | sort -V | head -1)" "3.34.0"
   check "${missing# }" ""
 }
 
@@ -5719,6 +5720,97 @@ skills_standalone_not_on_ticket_path() {
     for f in $(git -C "$ROOT" grep -lF "${pat[@]}" -- "${paths[@]}" || true); do hits+=" $name:$f"; done
   done
   check "${hits# }" ""
+}
+
+# decision_shape: reads a follow-up item as Reeve's decisionShape does
+# (reeve src/findings/batch.ts, RV-221): drops the `needs a decision:` label,
+# takes the lettered `A:` or `(A)` markers in order from A, and the
+# recommendation only when it names one of them. Prints the question, each
+# option, and the recommended letter, one per line, or nothing when the item
+# names fewer than two options.
+decision_shape() {
+  perl -e '
+    my $t = join(" ", @ARGV); $t =~ s/\s+/ /g; $t =~ s/^\s*needs a decision:\s*//i; $t =~ s/^\s+|\s+$//g;
+    my @m;
+    while ($t =~ /(^|[\s(;,])\(?([A-F])[):]\s+/g) {
+      next unless $2 eq chr(65 + @m);
+      push @m, [ $-[0] + length($1), $+[0] ];
+    }
+    exit 0 if @m < 2;
+    my $from = substr($t, $m[0][0]);
+    my ($rec) = $from =~ /\brecommend(?:ed|s|ation)?\b\s*:?\s*(?:option\s+)?\(?([A-F])\b/i;
+    my $n = sub { my ($s, $c) = @_; my $k = () = $s =~ /\Q$c\E/g; $k };
+    my @o;
+    for my $i (0 .. $#m) {
+      my $s = $i < $#m ? substr($t, $m[$i][1], $m[$i + 1][0] - $m[$i][1]) : substr($t, $m[$i][1]);
+      $s =~ s/[.;,]?\s*\brecommend.*$//i; $s =~ s/\s+or$//i; $s =~ s/[\s.;,]+$//;
+      $s = substr($s, 1) if $s =~ /^\(/ && $n->($s, "(") > $n->($s, ")");
+      $s = substr($s, 0, -1) if $s =~ /\)$/ && $n->($s, ")") > $n->($s, "(");
+      $s =~ s/[\s.;,]+$//; push @o, $s;
+    }
+    (my $q = substr($t, 0, $m[0][0])) =~ s/[\s:;,(-]+$//;
+    $rec = undef unless defined $rec && grep { chr(65 + $_) eq uc $rec } 0 .. $#m;
+    print join("\n", $q, map({ chr(65 + $_) . ": $o[$_]" } 0 .. $#o), "Recommended: " . ($rec // "none")), "\n";
+  ' -- "$1"
+}
+
+# RV-221: a `needs a decision:` follow-up carries concrete lettered options,
+# each with its cost, and a recommendation, in the one-line form Reeve reads,
+# so Reeve shows the owner those options and its auto-decide can answer.
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
+skills_decision_follow_up_form() {
+  local c=$ROOT/skills/auto-ticket/autonomous-contract.md r=$ROOT/skills/review-ticket/SKILL.md missing='' ex form
+  form='`needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (cost: {cost}). B: {option} (cost: {cost}). Recommended: {letter}. {why, in one sentence}`'
+  # The one form, word for word, in the contract and the review step; pr-feedback's without the severity.
+  section "$c" '^## 11\. Finding policy' '^## 12' | qgrep -F "$form" || missing+=" contract:form"
+  grep -F '**Decision follow-ups**' "$r" | qgrep -F "$form" || missing+=" review:form"
+  qgrep -F "${form/\[\{severity\}\] /}" "$ROOT/skills/pr-feedback/SKILL.md" || missing+=" feedback:form"
+  qgrep -F 'lettered options `A:` and `B:` each with `(cost: ...)`, and `Recommended: {letter}. {why}`' "$ROOT/agents/auto-review.md" || missing+=" agent:form"
+  qgrep -F 'Reeve builds its decision question from that text alone' "$ROOT/skills/auto-ticket/follow-up-record.md" || missing+=" record:reeve"
+  qgrep -F 'When the item gives its options and recommendation (contract §11, *Decision follow-ups*), use those' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:filed"
+  qgrep -F 'in the §11 *Decision follow-ups* form' "$c" || missing+=" contract:file_followup"
+  # The rules Reeve's parser depends on.
+  for k in 'never "make the change" or "keep the current behavior" alone' 'keep the item under 500 characters' 'the word "recommend" only in the `Recommended:` part'; do
+    grep -F '**Decision follow-ups**' "$r" | qgrep -F "$k" || missing+=" review:rule[$k]"
+  done
+  for k in '"Make the change", "fix it", or "keep the current behavior" alone is not an option' 'under 500 characters (Reeve keeps the first 600)' \
+    'No other `A:` to `F:` or `(A)` to `(F)` appears on the line' 'writes `{why}` the same way'; do
+    section "$c" '^## 11\. Finding policy' '^## 12' | qgrep -F "$k" || missing+=" contract:rule[$k]"
+  done
+  # The release, and its install order: Reeve keeps 600 characters first.
+  section "$ROOT/CHANGELOG.md" '^## \[3\.35\.0\]' '^## \[3\.34\.0\]' | qgrep -F "only after Reeve's change for RV-221 is deployed there" || missing+=" changelog-order"
+  check "$(printf '%s\n' 3.35.0 "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" "$(jq -r '.plugins[0].version' "$ROOT/.claude-plugin/marketplace.json")" | sort -V | head -1)" "3.35.0" || missing+=" version"
+  # The contract's example is one line under 500 characters that Reeve reads
+  # as a question with three options, each with its cost, and a recommendation.
+  ex=$(section "$c" '^\*\*Decision follow-ups\.\*\*' '^\*\*The review verdict' | awk '/^```text$/ { inb = 1; next } inb && /^```$/ { exit } inb')
+  [ "$(printf '%s\n' "$ex" | wc -l | tr -d ' ')" = 1 ] || missing+=" example:lines"
+  [ "${#ex}" -lt 500 ] || missing+=" example:length:${#ex}"
+  check "${missing# }
+$(decision_shape "$ex")" "
+[Medium] src/api/index.ts:40 Every API request reloads the whole search index from disk.
+A: cache the index per process and reload it when the file changes (cost: about 40 lines and a file watcher)
+B: keep reloading on each request (cost: about 200 ms per request)
+C: build the index once at startup and require a restart after edits (cost: stale results until a restart)
+Recommended: A"
+}
+
+# The parser the test above uses reads items as Reeve does: a generic or
+# unlettered item has no options, a recommendation must name an option, and
+# an option keeps its own parentheses.
+skills_decision_shape_reads_as_reeve() {
+  check "$(decision_shape 'needs a decision: Cache the tree? A: cache per tick; B: read every time. Recommended: B, reads are cheap')" \
+    "Cache the tree?
+A: cache per tick
+B: read every time
+Recommended: B"
+  check "$(decision_shape 'Which store? (A) SQLite (B) Postgres (C) files')" "Which store?
+A: SQLite
+B: Postgres
+C: files
+Recommended: none"
+  check "$(decision_shape 'Pick one: A: keep; B: drop. Recommended: D' | tail -1)" "Recommended: none"
+  check "$(decision_shape 'needs a decision: [High] every request reloads the index; make the change or keep it')" ""
+  check "$(decision_shape 'Plan A: do it all')" ""
 }
 
 # ---- ccm-followup-check (issue 112) -----------------------------------------

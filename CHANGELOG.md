@@ -2,6 +2,14 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.35.0] - 2026-12
+
+Install this release on a server where Reeve dispatches runs only after Reeve's change for RV-221 is deployed there. That Reeve keeps a follow-up item up to 600 characters; an older one cuts it at 300, which drops the options and the `Recommended:` part from most decision items, so Reeve would fall back to its generic options.
+
+### Changed
+
+- A `needs a decision:` follow-up now names concrete lettered options, each with its cost, and a recommendation, on one line (RV-221): `needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (cost: {cost}). B: {option} (cost: {cost}). Recommended: {letter}. {why, in one sentence}`. Reeve builds a decision question from the item's text alone and uses the item's own options only when it has lettered `A:` or `(A)` markers and a `Recommended:` naming one of them; otherwise it shows two generic options ("make the change", "keep the current behavior") with no recommendation. On cclens3 every decision finding hit that fallback (CC3-32), so the owner could not tell what the change was, and Reeve's auto-decide, which answers only a question with a recommendation, could answer none of them. Each option names a concrete change or a concrete keep, never "make the change" alone; `C:` is added only for a real third option; no other lettered marker or the word "recommend" appears elsewhere on the line; and the item stays under 500 characters. The form is in contract §11, *Decision follow-ups*, and in `review-ticket`'s *Autonomous mode*, `pr-feedback`'s deferrals (without the severity), and the `auto-review` agent. A fix pass's `declined: needs a decision:` item writes its reason the same way, and Step 6 files a decision follow-up from the item's own options and recommendation when it gives them.
+
 ## [3.34.0] - 2026-12
 
 Install this release on a server where Reeve dispatches runs only after Reeve's findings list (reeve#355) is deployed there. On a `merge_owner: reeve` repository a run no longer files follow-up tickets and leaves them in the run record for Reeve, and a Reeve without the findings list does not keep them, so they would be lost.
