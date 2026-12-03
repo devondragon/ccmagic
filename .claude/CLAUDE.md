@@ -130,7 +130,7 @@ ccmagic/
 │                              #  post-review, doctor, external-review)
 ├── hooks/
 │   ├── hooks.json             # PreToolUse guard, SubagentStop handshake, PostToolUse commit format
-│   ├── pre-tool-use-guard.sh  # merge gate, force push, secrets, commit format
+│   ├── pre-tool-use-guard.sh  # merge gate, force push, secrets, commit format, run record spec_delta
 │   ├── lib-commit.sh          # commit-subject parsing and pattern (sourced)
 │   ├── lib-handshake.sh       # status handshake validation (sourced)
 │   ├── subagent-stop-handshake.sh  # auto-* agents must end with the status handshake

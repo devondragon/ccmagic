@@ -33,6 +33,24 @@
 #     gets committed after the review, moving the PR head off the reviewed
 #     commit, and a merge gate bound to that head parks the PR (AIE-321).
 #     Interactive: allowed.
+#   Run record spec_delta: a `gh pr comment`, `gh pr edit`, `gh pr create`,
+#     `gh issue comment`, or `gh api` whose body (in the command, as a heredoc
+#     or an argument, or in a --body-file, -F, --input, or body=@ file) holds a
+#     version 2 run record ({"ccmagic": {"version": 2, ...}}) without an
+#     `openspec` key, for a PR whose base has openspec/specs/. The guard runs
+#     `ccm-spec-delta record HEAD_SHA BASE`; when it names an archive folder
+#     and the record's `spec_delta` is missing or different, the post is
+#     denied, so Reeve's gate never parks the PR with spec-mismatch for a
+#     key the run left out (RD-174).
+#     BASE is the PR's base tip as GitHub reports it (baseRefOid), fetched
+#     when the checkout lacks it, never a local ref that may be stale.
+#     Autonomous: denied. No override.
+#     Interactive: denied until the user confirms; the command is then
+#     prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1.
+#     Fails open: when the record, the base, or the script's answer cannot be
+#     read, the post goes ahead and Reeve's gate still checks it. Not read: a
+#     body built with $(...), a body file named through a variable or by a
+#     relative path after a cd, and posts made through an MCP tool.
 #
 # Exit 0 with no output allows the command. A deny prints the PreToolUse
 # decision JSON and exits 0. If jq is missing, everything is allowed.
@@ -56,7 +74,10 @@ seg='(^|[;&|(])[[:space:]]*'
 envs='([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
 gitcmd="git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+"
 
-has() { printf '%s' "$cmd" | grep -qE "$1"; }
+# A here-string, not a pipe: under pipefail, grep -q exiting at its first match
+# can kill the writer with SIGPIPE on a body bigger than the pipe buffer, and
+# the pipeline then reports no match.
+has() { grep -qE "$1" <<<"$cmd"; }
 
 is_merge=false is_push=false is_add=false is_commit=false
 if has "${seg}${envs}gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)"; then
@@ -69,8 +90,11 @@ has "${seg}${envs}${gitcmd}add([[:space:]]|$)" && is_add=true
 has "${seg}${envs}${gitcmd}commit([[:space:]]|$)" && is_commit=true
 is_record=false
 has 'ccm-review-route[^;&|]*[[:space:]]--record([[:space:]=]|$)' && is_record=true
+# A post that may carry a run record: checked below once the body is read.
+is_post=false
+has "${seg}${envs}gh[[:space:]]+(pr[[:space:]]+(comment|edit|create)|issue[[:space:]]+comment|api)([[:space:]]|$)" && is_post=true
 
-if [ "$is_merge$is_push$is_add$is_commit$is_record" = falsefalsefalsefalsefalse ]; then
+if [ "$is_merge$is_push$is_add$is_commit$is_record$is_post" = falsefalsefalsefalsefalsefalse ]; then
   exit 0
 fi
 
@@ -107,6 +131,77 @@ case $agent_type in ccmagic:auto-*) autonomous=true ;; esac
 
 if [ "$is_record" = true ] && [ "$autonomous" = true ] && ! has 'ccm-review-route[^;&|]*[[:space:]]--local([[:space:]]|$)'; then
   deny "ccmagic: an autonomous run records review stats with --local (ccm-review-route --record NAME=N,... --local), so the tracked context/review-stats.json stays unmodified. A modified tracked file gets committed after the review and moves the PR head off the commit the review names."
+fi
+
+# ---- run record spec_delta -------------------------------------------------
+
+# post_text: the text a post command sends: the command itself (a heredoc body
+# is part of it), the same with \" \\ \$ and \` unescaped when the record sits
+# in a double-quoted argument, the same with '\'' turned back into ' when it
+# sits in a single-quoted one, and every body file it names by a literal path.
+# Not read: a body built with $(...), a file named through a variable, or a
+# relative path after a cd in the same command.
+post_text() {
+  local f
+  printf '%s\n' "$cmd"
+  if has '\\"ccmagic\\"'; then perl -pe 's/\\(["\\\$`])/$1/g' <<<"$cmd"; fi
+  case $cmd in *"'\\''"*) perl -pe "s/'\\\\''/'/g" <<<"$cmd" ;; esac
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ "$f" != - ] && [ -f "$f" ] && [ -r "$f" ] && cat -- "$f" && echo
+  done < <(printf '%s' "$cmd" | perl -ne '
+    while (/(?:--body-file|--input|(?<![\w-])-F)(?:=|\s+)(["\x27]?)([^\s"\x27;&|]+)\1/g) { print "$2\n" }
+    while (/\bbody=@(["\x27]?)([^\s"\x27;&|]+)\1/g) { print "$2\n" }')
+}
+
+# run_records: every version 2 run record in the post, one compact JSON object
+# per line. Text that does not parse is skipped.
+run_records() {
+  local text chunk
+  text=$(post_text 2>/dev/null)
+  case $text in *'"ccmagic"'*) ;; *) return 0 ;; esac
+  while IFS= read -r -d '' chunk; do
+    jq -c -n 'input | select(type == "object" and (.ccmagic | type) == "object" and .ccmagic.version == 2)' <<<"$chunk" 2>/dev/null || true
+  done < <(printf '%s' "$text" | perl -0777 -ne 'while (/\{\s*"ccmagic"\s*:/g) { print substr($_, $-[0]), "\0" }')
+}
+
+if [ "$is_post" = true ] && { [ "$autonomous" = true ] || ! has_prefix CCMAGIC_ALLOW_SPEC_DELTA; }; then
+  while IFS= read -r rec; do
+    [ -n "$rec" ] || continue
+    # A Reeve spec ticket's record carries an `openspec` key and no
+    # spec_delta; a record without a PR or a head binds to nothing to check.
+    jq -e '.ccmagic | has("openspec") | not' <<<"$rec" >/dev/null || continue
+    rec_head=$(jq -r '.ccmagic.head_sha // empty | strings' <<<"$rec")
+    rec_pr=$(jq -r '.ccmagic.pr // empty | numbers' <<<"$rec")
+    rec_repo=$(jq -r '.ccmagic.repo // empty | strings' <<<"$rec")
+    { [ -n "$rec_head" ] && [ -n "$rec_pr" ]; } || continue
+    git rev-parse --verify --quiet "$rec_head^{commit}" >/dev/null 2>&1 || continue
+    # The base tip as GitHub has it, not the local ref, which can be stale:
+    # Reeve's gate lists the PR's files from the merge base with that tip, and
+    # a stale one would count another PR's archive folder as this PR's.
+    base=$(gh pr view "$rec_pr" ${rec_repo:+--repo "$rec_repo"} --json baseRefName,baseRefOid 2>/dev/null) || continue
+    base_name=$(jq -r '.baseRefName // empty | strings' <<<"$base" 2>/dev/null)
+    base_ref=$(jq -r '.baseRefOid // empty | strings' <<<"$base" 2>/dev/null)
+    [[ $base_ref =~ ^[0-9a-f]{40}$ ]] || continue
+    if ! git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null 2>&1; then
+      git fetch --quiet origin "$base_ref" >/dev/null 2>&1 ||
+        { [ -n "$base_name" ] && git fetch --quiet origin "refs/heads/$base_name" >/dev/null 2>&1; } || true
+      git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null 2>&1 || continue
+    fi
+    # The rule applies only when the base has openspec/specs/ (SKILL.md Step 6).
+    grep -q '/spec\.md$' < <(git ls-tree -r --name-only "$base_ref" -- openspec/specs 2>/dev/null) || continue
+    sd=$("$bin/ccm-spec-delta" record "$rec_head" "$base_ref" 2>/dev/null) || continue
+    want=$(jq -r '.spec_delta // empty | strings' <<<"$sd" 2>/dev/null)
+    [ -n "$want" ] || continue
+    why=$(jq -r --arg w "$want" '.ccmagic | if has("spec_delta") | not then "has no spec_delta key"
+      elif .spec_delta == $w then ""
+      elif .spec_delta == null then "has \"spec_delta\": null"
+      elif .spec_delta == "" then "has an empty spec_delta"
+      else "has \"spec_delta\": \(.spec_delta | tojson)" end' <<<"$rec")
+    [ -n "$why" ] || continue
+    msg="ccmagic: the run record for PR #$rec_pr $why, but the PR head ${rec_head:0:7} adds the archive folder $want (ccm-spec-delta record $rec_head $base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \"spec_delta\": \"$want\" as the last key inside ccmagic, right after follow_ups (before ci, when present), and post again."
+    if [ "$autonomous" = true ]; then deny "$msg"; fi
+    deny "$msg Only if the user explicitly says the record is right as it is, rerun the same command prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1."
+  done < <(run_records)
 fi
 
 # ---- merge gate ------------------------------------------------------------
@@ -197,7 +292,7 @@ is_sensitive() {
 always_included() {
   local f=context/commit-preferences.md
   [ -f "$f" ] || return 1
-  awk '/^## /{ on = ($0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, ""); print }' "$f" | grep -qxF -- "$1"
+  grep -qxF -- "$1" < <(awk '/^## /{ on = ($0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, ""); print }' "$f")
 }
 
 # Files the command would add to the index or commit.
@@ -281,7 +376,7 @@ if [ "$is_commit" = true ] && [ "$autonomous" = true ]; then
   . "$here/lib-commit.sh"
   subject=$(ccm_commit_subject "$cmd")
   if [ -n "$subject" ] && ! ccm_commit_subject_exempt "$subject" &&
-     ! printf '%s' "$subject" | grep -qE "$CCM_COMMIT_PATTERN"; then
+     ! grep -qE "$CCM_COMMIT_PATTERN" <<<"$subject"; then
     deny "ccmagic: commit subject does not follow the conventional-commit format, so the commit was not made. Rewrite the subject and commit again.
 $CCM_COMMIT_FORMAT_HELP
 Actual subject: $subject"
