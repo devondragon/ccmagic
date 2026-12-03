@@ -7468,6 +7468,106 @@ skills_run_record_spec_delta_from_pr_head() {
   check "${missing# }" ""
 }
 
+# ---- pre-tool-use-guard: run record spec_delta (RD-174) -----------------------
+
+# sdg_repo: the rv-12 branch with its delta archived by hand, the PR #7 base
+# main (from the gh stub), and SDG_HEAD the PR head.
+sdg_repo() {
+  sd_repo
+  sd_hand_archive 2026-12-03-rv-12-count-display
+  SDG_FOLDER=openspec/changes/archive/2026-12-03-rv-12-count-display
+  SDG_HEAD=$(git rev-parse HEAD)
+  pr_open
+}
+# sdg_record [EXTRA]: a version 2 run record for PR #7 at SDG_HEAD; EXTRA is
+# appended inside ccmagic after follow_ups (with its leading comma).
+sdg_record() {
+  printf '{"ccmagic": {"version": 2, "run_id": "r1", "ticket": "RV-12", "repo": "acme/app", "pr": 7, "head_sha": "%s", "outcome": "handed-off", "classification": "bug", "merge_owner": "reeve", "review_passes": 1, "feedback_passes": 0, "ci_attempts": 1, "findings": {"critical": 0, "high": 0}, "steps": [{"step": "work-ticket", "status": "done"}], "follow_ups": []%s}}' "$SDG_HEAD" "${1:-}"
+}
+# sdg_post RECORD: the summary comment as Step 6 posts it, through a heredoc.
+sdg_post() {
+  printf 'gh pr comment 7 --body-file - <<'"'"'CCM_SUMMARY_EOF'"'"'\n## Autonomous run summary\n\n### Run record\n```json\n%s\n```\nCCM_SUMMARY_EOF' "$1"
+}
+sdg_reason() { jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$OUT"; }
+
+guard_spec_delta_missing_is_denied() {
+  sdg_repo
+  hook "$(sdg_post "$(sdg_record)")"
+  check "$(denied)" "deny"
+  [[ $(sdg_reason) == *"has no spec_delta key"*"\"spec_delta\": \"$SDG_FOLDER\" as the last key inside ccmagic"* ]]
+  # Autonomous agents get the same answer.
+  hook "$(sdg_post "$(sdg_record)")" ccmagic:auto-finish
+  check "$(denied)" "deny"
+}
+
+guard_spec_delta_matching_is_allowed() {
+  sdg_repo
+  hook "$(sdg_post "$(sdg_record ", \"spec_delta\": \"$SDG_FOLDER\"")")"
+  check "$(denied)" "allow"
+}
+
+guard_spec_delta_wrong_folder_is_denied() {
+  sdg_repo
+  hook "$(sdg_post "$(sdg_record ', "spec_delta": "openspec/changes/archive/2026-12-01-rv-12-other"')")"
+  check "$(denied)" "deny"
+  [[ $(sdg_reason) == *'has "spec_delta": "openspec/changes/archive/2026-12-01-rv-12-other"'*"$SDG_FOLDER"* ]]
+  hook "$(sdg_post "$(sdg_record ', "spec_delta": "none"')")"
+  check "$(denied)" "deny"
+}
+
+guard_spec_delta_no_archive_is_allowed() {
+  sd_repo
+  command rm -rf "$SDC"
+  echo '// refactor' >>src/counter.js && gcommit 'refactor: counter'
+  SDG_HEAD=$(git rev-parse HEAD)
+  pr_open
+  hook "$(sdg_post "$(sdg_record)")"
+  check "$(denied)" "allow"
+  hook "$(sdg_post "$(sdg_record ', "spec_delta": "none"')")"
+  check "$(denied)" "allow"
+}
+
+guard_spec_delta_other_posts_are_allowed() {
+  sdg_repo
+  # A comment with no run record, and a body that only names ccmagic.
+  hook "$(sdg_post 'Looks good; see "ccmagic" docs.')"
+  check "$(denied)" "allow"
+  hook 'gh pr comment 7 --body "Rebased on main."'
+  check "$(denied)" "allow"
+  # A Reeve spec ticket's record carries openspec and no spec_delta.
+  hook "$(sdg_post "$(sdg_record ', "openspec": {"change": "add-reset", "section": "archive", "tasks_done": []}')")"
+  check "$(denied)" "allow"
+  # A version 1 fallback record has no head to check.
+  hook "$(sdg_post '{"ccmagic": {"version": 1, "run_id": "r1", "fallback_reason": "x", "ticket": "RV-12"}}')"
+  check "$(denied)" "allow"
+}
+
+guard_spec_delta_reads_body_files_and_quoted_bodies() {
+  sdg_repo
+  sdg_record >"$T/body.md"
+  hook "gh pr comment 7 --body-file $T/body.md"
+  check "$(denied)" "deny"
+  hook "gh pr edit 7 -F $T/body.md"
+  check "$(denied)" "deny"
+  hook "gh api repos/acme/app/issues/7/comments -F body=@$T/body.md"
+  check "$(denied)" "deny"
+  # The record inside a double-quoted --body, its quotes escaped.
+  hook "gh pr comment 7 --body \"$(sdg_record | sed 's/"/\\"/g')\""
+  check "$(denied)" "deny"
+}
+
+# Fails open: a base it cannot read, or a head the checkout does not have.
+guard_spec_delta_fails_open() {
+  sdg_repo
+  fx_err pr-view 'HTTP 502' 1
+  hook "$(sdg_post "$(sdg_record)")"
+  check "$(denied)" "allow"
+  pr_open
+  SDG_HEAD=0123456789abcdef0123456789abcdef01234567
+  hook "$(sdg_post "$(sdg_record)")"
+  check "$(denied)" "allow"
+}
+
 # ---- ccm-acceptance: Reeve's acceptance tests (RV-134, ccmagic issue 111) ------
 
 acc() { run "$BIN/ccm-acceptance" "$@"; }
