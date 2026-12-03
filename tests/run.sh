@@ -2686,15 +2686,101 @@ validate_ci_confirm_not_applicable_without_pushed_clean_head() {
   fx_err pr-view 'no pull requests found for branch "main"' 1
   run "$BIN/ccm-validate" --ci-confirm
   check "$(jqval .status),$RC" "not-applicable,1"
-  # A dirty tree, even with green CI on HEAD.
+  # A dirty tree, even with green CI on HEAD: an untracked file outside the
+  # sandbox paths, then a tracked change.
   ci_head_pr
   echo change >file.txt
   run "$BIN/ccm-validate" --ci-confirm
   check "$(jqval .status),$RC" "not-applicable,1"
-  [[ $(jqval .reason) == *"uncommitted or untracked"* ]]
+  [[ $(jqval .reason) == *"untracked files outside the sandbox paths (file.txt)"* ]]
+  git add file.txt
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "not-applicable,1"
+  [[ $(jqval .reason) == *"uncommitted changes to tracked files"* ]]
   # It takes no other option.
   run "$BIN/ccm-validate" --ci-confirm --only test
   check "$RC" "4"
+}
+
+# RV-227: the untracked files a Cyrus sandbox leaves at the repository root
+# (mount points for .cargo, .husky, .mvn, .yarn, .devcontainer, and the
+# dotfiles), a /dev/null device mount, and files git ignores do not make the
+# tree dirty, so green CI on HEAD still stands in for the local failure.
+validate_ci_confirm_green_with_only_sandbox_files() {
+  echo 'build/' >.gitignore
+  git add .gitignore && git -c user.email=t@t -c user.name=t commit -qm ignore
+  ci_head_pr
+  mkdir -p .cargo .husky/_ .yarn .devcontainer build
+  echo x >.cargo/config.toml
+  echo x >.husky/_/husky.sh
+  echo x >.yarn/install-state.gz
+  echo x >.devcontainer/devcontainer.json
+  : >.mvn
+  : >.gitconfig
+  # A device mount over a dotfile outside the list (a FIFO stands in for it):
+  # some git versions list it as untracked, others leave it out.
+  mkfifo .npmrc
+  echo x >build/out.js
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC,$(jqval .head)" "ci-green,0,$(git rev-parse HEAD)"
+  check "$(jq -c '.sandbox_untracked | map(select(. != ".npmrc")) | sort' <<<"$OUT")" \
+    '[".cargo/config.toml",".devcontainer/devcontainer.json",".gitconfig",".husky/_/husky.sh",".mvn",".yarn/install-state.gz"]'
+}
+
+# A sandbox name below the root is the repository's own path, and an untracked
+# source file beside the sandbox files still makes the tree dirty.
+validate_ci_confirm_untracked_source_file_is_not_applicable() {
+  ci_head_pr
+  mkdir -p .cargo src/.cargo
+  echo x >.cargo/config.toml
+  echo 'export const a = 1' >src/new.ts
+  echo x >src/.cargo/config.toml
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC,$(jqval .ci)" "not-applicable,1,null"
+  [[ $(jqval .reason) == *"untracked files outside the sandbox paths (src/.cargo/config.toml, src/new.ts)"* ]]
+  check "$(jq -c .sandbox_untracked <<<"$OUT")" '[".cargo/config.toml"]'
+}
+
+# An untracked nested repository is listed as a directory ending in `/`, which
+# is not a regular file: it is source, below the root and at it alike.
+validate_ci_confirm_untracked_nested_repo_is_not_applicable() {
+  ci_head_pr
+  mkdir -p src/vendor/lib .cargo/inner
+  git -C src/vendor/lib init -q
+  git -C .cargo/inner init -q
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "not-applicable,1"
+  [[ $(jqval .reason) == *"(.cargo/inner/, src/vendor/lib/)"* ]]
+}
+
+# Untracked content inside a submodule is a change to the submodule.
+validate_ci_confirm_submodule_untracked_content_is_not_applicable() {
+  git init -q "$T/subsrc"
+  git -C "$T/subsrc" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  git -c protocol.file.allow=always submodule -q add "$T/subsrc" sub
+  git -c user.email=t@t -c user.name=t commit -qm sub
+  ci_head_pr
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "ci-green,0"
+  echo x >sub/new.ts
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "not-applicable,1"
+  [[ $(jqval .reason) == *"uncommitted changes to tracked files"* ]]
+}
+
+# A git that cannot list the untracked files is not a clean tree.
+validate_ci_confirm_ls_files_failure_is_not_applicable() {
+  ci_head_pr
+  mkdir -p "$T/gitbin"
+  # shellcheck disable=SC2016 # $1 and $@ belong to the generated stub, not this shell.
+  printf '#!/bin/sh
+[ "$1" = ls-files ] && exit 128
+exec %s "$@"
+' "$(command -v git)" >"$T/gitbin/git"
+  chmod +x "$T/gitbin/git"
+  PATH="$T/gitbin:$PATH" run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "not-applicable,1"
+  [[ $(jqval .reason) == *"git ls-files failed"* ]]
 }
 
 # ---- ccm-validate: missing dependencies (RV-86) ----------------------------
