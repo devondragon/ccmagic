@@ -7486,6 +7486,7 @@ sdg_record() {
 }
 # sdg_post RECORD: the summary comment as Step 6 posts it, through a heredoc.
 sdg_post() {
+  # shellcheck disable=SC2016 # literal backticks in the markdown being posted
   printf 'gh pr comment 7 --body-file - <<'"'"'CCM_SUMMARY_EOF'"'"'\n## Autonomous run summary\n\n### Run record\n```json\n%s\n```\nCCM_SUMMARY_EOF' "$1"
 }
 sdg_reason() { jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$OUT"; }
