@@ -118,8 +118,30 @@
 #   ci-not-green    1  CI on HEAD failed, timed out, is absent (`no-ci`), could
 #                      not be read, is green only by setting aside a failed
 #                      ci.ignore check, or had every counted check skipped
-#   not-applicable  1  uncommitted or untracked changes, no readable pull
-#                      request, or HEAD not pushed: CI never ran on this code
+#   not-applicable  1  a tracked change (a submodule with any change
+#                      included), an untracked file outside the sandbox paths
+#                      (below), a tree that could not be read, no readable
+#                      pull request, or HEAD not pushed: CI never ran on this
+#                      code
+# The clean-tree input (RV-227): the tree is clean when `git status
+# --ignore-submodules=none` shows no tracked change (staged or not, and no
+# submodule with new commits, modified, or untracked content) and every
+# untracked file of the repository itself is one of these:
+#   - ignored by git (.gitignore, .git/info/exclude, core.excludesFile): never
+#     listed, since --exclude-standard leaves it out;
+#   - a sandbox path at the repository root, which Claude Code's sandbox
+#     creates as mount points in the working directory: the files
+#     CI_SANDBOX_FILES and anything under the directories CI_SANDBOX_DIRS
+#     below (the list Reeve's Cyrus patch pre-creates, apply-refine-patch.cjs);
+#   - an entry at the repository root (no `/` in its path) that is not a
+#     regular file or symlink (a /dev/null device mount over a dotfile).
+# A path ending in `/` (an untracked nested repository, which git lists as a
+# directory) is source wherever it is, as is anything below the root that is
+# not under a sandbox directory. Any other untracked file is in the repository's own source paths and makes
+# the tree dirty, as does any tracked change: the answer is not-applicable,
+# and its reason names up to 5 of those paths. The untracked files set aside
+# as sandbox paths are listed in `sandbox_untracked` (absent when none), on
+# every answer after the tree check.
 # The wait goes through `ccm-ci-status --watch` with the wait key
 # validate-ci-<HEAD> and a deadline of validate_timeout_seconds (rounded up to
 # whole minutes) across repeated calls. `ci` is ccm-ci-status's JSON.
@@ -278,18 +300,75 @@ fi
 
 # ---- --ci-confirm: CI on the same head (RV-166) ----------------------------
 
+# Sandbox paths at the repository root that an untracked file may sit at or
+# under without making the tree dirty for --ci-confirm (header, RV-227).
+CI_SANDBOX_FILES=".gitconfig .gitmodules .bashrc .bash_profile .zshrc .zprofile .profile .ripgreprc .mcp.json"
+CI_SANDBOX_DIRS=".vscode .idea .claude .husky .cargo .devcontainer .yarn .mvn"
+
 # ci_answer STATUS REASON [CI_JSON] [CALL_AGAIN]: print the --ci-confirm result.
 ci_answer() {
   # shellcheck disable=SC2016 # jq variables, expanded by jq
   jq -n --arg st "$1" --arg r "$2" --arg head "${ci_head:-}" --argjson ci "${3:-null}" --argjson again "${4:-false}" \
+    --arg sb "${ci_sandbox:-}" \
     '{status: $st, reason: $r, head: (if $head == "" then null else $head end), ci: $ci}
+     + (if $sb == "" then {} else {sandbox_untracked: ($sb | split("\n") | map(select(. != "")))} end)
      + (if $again then {call_again: true} else {} end)'
+}
+
+# ci_in_list WORD LIST...: whether WORD equals one of the LIST words exactly.
+ci_in_list() {
+  local w=$1 x
+  shift
+  for x in "$@"; do [ "$x" = "$w" ] && return 0; done
+  return 1
+}
+
+# ci_is_sandbox PATH: whether an untracked PATH, as git ls-files prints it, is
+# a sandbox path (header).
+ci_is_sandbox() {
+  local f=$1 top
+  # shellcheck disable=SC2086 # the lists are space-separated words
+  case $f in
+    */) return 1 ;;  # an untracked nested repository: source
+    */*) top=${f%%/*}; ci_in_list "$top" $CI_SANDBOX_DIRS ;;
+    *) ci_in_list "$f" $CI_SANDBOX_FILES $CI_SANDBOX_DIRS || { [ ! -L "$f" ] && [ ! -f "$f" ]; } ;;
+  esac
+}
+
+# ci_tree_check: sort the untracked, not ignored files into ci_sandbox and
+# ci_source, one per line. Returns 1 when git cannot list them.
+ci_tree_check() {
+  local f list
+  ci_sandbox="" ci_source=""
+  list=$(mktemp "${TMPDIR:-/tmp}/ccm-validate-untracked.XXXXXX") || return 1
+  if ! git ls-files -z --others --exclude-standard >"$list"; then
+    rm -f "$list"
+    return 1
+  fi
+  while IFS= read -r -d '' f; do
+    if ci_is_sandbox "$f"; then ci_sandbox+="$f"$'\n'; else ci_source+="$f"$'\n'; fi
+  done <"$list"
+  rm -f "$list"
 }
 
 if [ "$mode" = ci ]; then
   ci_head=$(git rev-parse HEAD)
-  if [ -n "$(git status --porcelain)" ]; then
-    ci_answer not-applicable "the working tree has uncommitted or untracked changes, so CI on the pushed head did not test the code that failed locally"
+  # Untracked entries (??) of the repository itself are sorted below; a
+  # submodule with untracked content shows as a modified entry here.
+  if ! ci_status_out=$(git status --porcelain --ignore-submodules=none); then
+    ci_answer not-applicable "git status failed, so the working tree could not be checked against the pushed head"
+    exit 1
+  fi
+  if [ -n "$(grep -v '^??' <<<"$ci_status_out" || true)" ]; then
+    ci_answer not-applicable "the working tree has uncommitted changes to tracked files, so CI on the pushed head did not test the code that failed locally"
+    exit 1
+  fi
+  if ! ci_tree_check; then
+    ci_answer not-applicable "git ls-files failed, so the untracked files could not be checked against the pushed head"
+    exit 1
+  fi
+  if [ -n "$ci_source" ]; then
+    ci_answer not-applicable "the working tree has untracked files outside the sandbox paths ($(printf '%s' "$ci_source" | awk 'NR <= 5 { printf "%s%s", (NR > 1 ? ", " : ""), $0 }')), so CI on the pushed head did not test the code that failed locally"
     exit 1
   fi
   if ! ci_pr=$(gh pr view --json number,headRefOid 2>/dev/null) || [ -z "$ci_pr" ]; then

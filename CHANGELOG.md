@@ -2,6 +2,12 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.34.1] - 2026-12
+
+### Fixed
+
+- A green CI run on the same head now stands in for a local test failure when the only untracked files in the working tree are sandbox paths (RV-227). Every Cyrus worktree holds untracked mount points that Claude Code's sandbox creates (`.cargo`, `.husky`, `.mvn`, `.yarn`, `.devcontainer`, and others), so `ccm-validate --ci-confirm` always answered `not-applicable` there and the rule never applied. On cclens3, CC3-12 parked at validate because a load-sensitive benchmark ran 66.5 s locally against a 60 s limit while another build ran on the server, although CI on the same head passed it. The clean-tree check now fails on any tracked change, staged or not, and on any untracked file that git does not ignore, except these: the files `.gitconfig`, `.gitmodules`, `.bashrc`, `.bash_profile`, `.zshrc`, `.zprofile`, `.profile`, `.ripgreprc`, and `.mcp.json` at the repository root, anything under `.vscode/`, `.idea/`, `.claude/`, `.husky/`, `.cargo/`, `.devcontainer/`, `.yarn/`, or `.mvn/` at the root, and an entry at the root that is not a regular file or symlink (a `/dev/null` mount over a dotfile). A submodule with new commits, changes, or untracked content is a tracked change, an untracked nested repository is source wherever it is, and a `git status` or `git ls-files` that fails answers `not-applicable`. The list is the one Reeve's Cyrus patch pre-creates for the sandbox. The answer gains `sandbox_untracked`, listing the files set aside, and a `not-applicable` reason now names up to five of the untracked source files. The validate skill's step 2C names the rule's inputs.
+
 ## [3.34.0] - 2026-12
 
 Install this release on a server where Reeve dispatches runs only after Reeve's findings list (reeve#355) is deployed there. On a `merge_owner: reeve` repository a run no longer files follow-up tickets and leaves them in the run record for Reeve, and a Reeve without the findings list does not keep them, so they would be lost.
