@@ -5725,7 +5725,8 @@ skills_standalone_not_on_ticket_path() {
 # decision_shape: reads a follow-up item as Reeve's decisionShape does
 # (reeve src/findings/batch.ts, RV-221): drops the `needs a decision:` label,
 # takes the lettered `A:` or `(A)` markers in order from A, and the
-# recommendation only when it names one of them. Prints the question, each
+# recommendation only after the last marker, as `Recommended: <A-F>` or
+# `recommend option <A-F>`, and only when it names one of them. Prints the question, each
 # option, and the recommended letter, one per line, or nothing when the item
 # names fewer than two options.
 decision_shape() {
@@ -5737,19 +5738,20 @@ decision_shape() {
       push @m, [ $-[0] + length($1), $+[0] ];
     }
     exit 0 if @m < 2;
-    my $from = substr($t, $m[0][0]);
-    my ($rec) = $from =~ /\brecommend(?:ed|s|ation)?\b\s*:?\s*(?:option\s+)?\(?([A-F])\b/i;
+    my $tail = substr($t, $m[-1][1]);
+    my ($rec, $end) = (undef, length $t);
+    if ($tail =~ /(?:\bRecommended:\s*|\b[Rr]ecommend(?:s|ed)?\s+option\s+)\(?([A-F])\)?(?!\w)/) { $rec = $1; $end = $m[-1][1] + $-[0]; }
     my $n = sub { my ($s, $c) = @_; my $k = () = $s =~ /\Q$c\E/g; $k };
     my @o;
     for my $i (0 .. $#m) {
-      my $s = $i < $#m ? substr($t, $m[$i][1], $m[$i + 1][0] - $m[$i][1]) : substr($t, $m[$i][1]);
-      $s =~ s/[.;,]?\s*\brecommend.*$//i; $s =~ s/\s+or$//i; $s =~ s/[\s.;,]+$//;
+      my $s = substr($t, $m[$i][1], ($i < $#m ? $m[$i + 1][0] : $end) - $m[$i][1]);
+      $s =~ s/\s+or$//i; $s =~ s/[\s.;,]+$//;
       $s = substr($s, 1) if $s =~ /^\(/ && $n->($s, "(") > $n->($s, ")");
       $s = substr($s, 0, -1) if $s =~ /\)$/ && $n->($s, ")") > $n->($s, "(");
       $s =~ s/[\s.;,]+$//; push @o, $s;
     }
     (my $q = substr($t, 0, $m[0][0])) =~ s/[\s:;,(-]+$//;
-    $rec = undef unless defined $rec && grep { chr(65 + $_) eq uc $rec } 0 .. $#m;
+    $rec = undef unless defined $rec && grep { chr(65 + $_) eq $rec } 0 .. $#m;
     print join("\n", $q, map({ chr(65 + $_) . ": $o[$_]" } 0 .. $#o), "Recommended: " . ($rec // "none")), "\n";
   ' -- "$1"
 }
@@ -5811,6 +5813,10 @@ Recommended: none"
   check "$(decision_shape 'Pick one: A: keep; B: drop. Recommended: D' | tail -1)" "Recommended: none"
   check "$(decision_shape 'needs a decision: [High] every request reloads the index; make the change or keep it')" ""
   check "$(decision_shape 'Plan A: do it all')" ""
+  check "$(decision_shape 'Retry? A: keep the backoff recommended a while ago (cost: none). B: drop it (cost: load). Recommended: B. Load matters.')" "Retry?
+A: keep the backoff recommended a while ago (cost: none)
+B: drop it (cost: load)
+Recommended: B"
 }
 
 # ---- ccm-followup-check (issue 112) -----------------------------------------
