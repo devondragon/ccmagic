@@ -2,6 +2,12 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.35.1] - 2026-12
+
+### Fixed
+
+- The Bash guard hook now refuses to post a run record that leaves out the PR's spec delta. Step 6 of `/ccmagic:auto-ticket` tells the orchestrator to run `ccm-spec-delta record {head_sha} origin/{BASE_BRANCH}` and to add `"spec_delta": "<folder>"` to the record when the PR head adds an archive folder, but that was only an instruction. On reeve-dashboard PR #186 (RD-174) the orchestrator skipped it: the PR added `openspec/changes/archive/2026-12-03-rd-174-decisions-devondragon-reeve/`, the posted record had no `spec_delta`, and Reeve's gate parked the ticket with `spec-mismatch`. The run before it on the same repository (PR #183) had included the key. Now, when a `gh pr comment`, `gh pr edit`, `gh pr create`, `gh issue comment`, or `gh api` call carries a version 2 run record (in a heredoc, a quoted `--body`, or a `--body-file`, `-F`, `--input`, or `body=@` file) that has a PR, a head, and no `openspec` key, and the PR's base (read with `gh pr view`) has `openspec/specs/`, the hook runs `ccm-spec-delta record` on the record's `head_sha` against that base. When the script names an archive folder and the record's `spec_delta` is missing or different (`none` included), the post is denied with the folder to add as the last key inside `ccmagic`. The check fails open: when the base, the head commit, or the script's answer cannot be read, the post goes ahead, and Reeve's gate still checks the record. It applies to interactive and autonomous runs alike. A ticket comment posted through an MCP tool is not a Bash call and is not checked.
+
 ## [3.35.0] - 2026-12
 
 Upgrade Reeve first: install this release on a server where Reeve dispatches runs only after Reeve's change for RV-221 (devondragon/reeve#371) is deployed there. That Reeve keeps a follow-up item up to 600 characters. An older Reeve cuts every item at 300, and a decision item in the new form is usually longer. When `B:` starts within the first 300 characters, the older Reeve shows the item's options with no recommendation, cut off where the 300 ends, and drops the closing parenthesis of the last option's `(cost: ...)`; auto-decide then answers none of them. When `B:` starts past 300, it shows its two generic options with no recommendation, as before this release.
