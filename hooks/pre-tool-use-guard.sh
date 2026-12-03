@@ -38,13 +38,19 @@
 #     or an argument, or in a --body-file, -F, --input, or body=@ file) holds a
 #     version 2 run record ({"ccmagic": {"version": 2, ...}}) without an
 #     `openspec` key, for a PR whose base has openspec/specs/. The guard runs
-#     `ccm-spec-delta record HEAD_SHA BASE` (BASE the PR's base branch, read
-#     with `gh pr view`); when it names an archive folder and the record's
-#     `spec_delta` is missing or different, the post is denied, so Reeve's gate
-#     never parks the PR with spec-mismatch for a key the run left out (RD-174).
-#     Autonomous and interactive alike. Fails open: when the record, the
-#     base, or the script's answer cannot be read, the post goes ahead and
-#     Reeve's gate still checks it.
+#     `ccm-spec-delta record HEAD_SHA BASE`; when it names an archive folder
+#     and the record's `spec_delta` is missing or different, the post is
+#     denied, so Reeve's gate never parks the PR with spec-mismatch for a
+#     key the run left out (RD-174).
+#     BASE is the PR's base tip as GitHub reports it (baseRefOid), fetched
+#     when the checkout lacks it, never a local ref that may be stale.
+#     Autonomous: denied. No override.
+#     Interactive: denied until the user confirms; the command is then
+#     prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1.
+#     Fails open: when the record, the base, or the script's answer cannot be
+#     read, the post goes ahead and Reeve's gate still checks it. Not read: a
+#     body built with $(...), a body file named through a variable or by a
+#     relative path after a cd, and posts made through an MCP tool.
 #
 # Exit 0 with no output allows the command. A deny prints the PreToolUse
 # decision JSON and exits 0. If jq is missing, everything is allowed.
@@ -68,7 +74,10 @@ seg='(^|[;&|(])[[:space:]]*'
 envs='([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
 gitcmd="git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+"
 
-has() { printf '%s' "$cmd" | grep -qE "$1"; }
+# A here-string, not a pipe: under pipefail, grep -q exiting at its first match
+# can kill the writer with SIGPIPE on a body bigger than the pipe buffer, and
+# the pipeline then reports no match.
+has() { grep -qE "$1" <<<"$cmd"; }
 
 is_merge=false is_push=false is_add=false is_commit=false
 if has "${seg}${envs}gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)"; then
@@ -127,12 +136,16 @@ fi
 # ---- run record spec_delta -------------------------------------------------
 
 # post_text: the text a post command sends: the command itself (a heredoc body
-# is part of it), the same with \" and \\ unescaped when the record sits in a
-# double-quoted argument, and every body file it names.
+# is part of it), the same with \" \\ \$ and \` unescaped when the record sits
+# in a double-quoted argument, the same with '\'' turned back into ' when it
+# sits in a single-quoted one, and every body file it names by a literal path.
+# Not read: a body built with $(...), a file named through a variable, or a
+# relative path after a cd in the same command.
 post_text() {
   local f
   printf '%s\n' "$cmd"
-  if has '\\"ccmagic\\"'; then printf '%s' "$cmd" | perl -pe 's/\\(["\\])/$1/g'; echo; fi
+  if has '\\"ccmagic\\"'; then perl -pe 's/\\(["\\\$`])/$1/g' <<<"$cmd"; fi
+  case $cmd in *"'\\''"*) perl -pe "s/'\\\\''/'/g" <<<"$cmd" ;; esac
   while IFS= read -r f; do
     [ -n "$f" ] && [ "$f" != - ] && [ -f "$f" ] && [ -r "$f" ] && cat -- "$f" && echo
   done < <(printf '%s' "$cmd" | perl -ne '
@@ -151,7 +164,7 @@ run_records() {
   done < <(printf '%s' "$text" | perl -0777 -ne 'while (/\{\s*"ccmagic"\s*:/g) { print substr($_, $-[0]), "\0" }')
 }
 
-if [ "$is_post" = true ]; then
+if [ "$is_post" = true ] && { [ "$autonomous" = true ] || ! has_prefix CCMAGIC_ALLOW_SPEC_DELTA; }; then
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     # A Reeve spec ticket's record carries an `openspec` key and no
@@ -162,26 +175,32 @@ if [ "$is_post" = true ]; then
     rec_repo=$(jq -r '.ccmagic.repo // empty | strings' <<<"$rec")
     { [ -n "$rec_head" ] && [ -n "$rec_pr" ]; } || continue
     git rev-parse --verify --quiet "$rec_head^{commit}" >/dev/null 2>&1 || continue
-    base_name=$(gh pr view "$rec_pr" ${rec_repo:+--repo "$rec_repo"} --json baseRefName -q .baseRefName 2>/dev/null) || continue
-    [ -n "$base_name" ] || continue
-    base_ref=""
-    for r in "origin/$base_name" "$base_name"; do
-      if git rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1; then base_ref=$r; break; fi
-    done
-    [ -n "$base_ref" ] || continue
+    # The base tip as GitHub has it, not the local ref, which can be stale:
+    # Reeve's gate lists the PR's files from the merge base with that tip, and
+    # a stale one would count another PR's archive folder as this PR's.
+    base=$(gh pr view "$rec_pr" ${rec_repo:+--repo "$rec_repo"} --json baseRefName,baseRefOid 2>/dev/null) || continue
+    base_name=$(jq -r '.baseRefName // empty | strings' <<<"$base" 2>/dev/null)
+    base_ref=$(jq -r '.baseRefOid // empty | strings' <<<"$base" 2>/dev/null)
+    [[ $base_ref =~ ^[0-9a-f]{40}$ ]] || continue
+    if ! git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null 2>&1; then
+      git fetch --quiet origin "$base_ref" >/dev/null 2>&1 ||
+        { [ -n "$base_name" ] && git fetch --quiet origin "refs/heads/$base_name" >/dev/null 2>&1; } || true
+      git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null 2>&1 || continue
+    fi
     # The rule applies only when the base has openspec/specs/ (SKILL.md Step 6).
     grep -q '/spec\.md$' < <(git ls-tree -r --name-only "$base_ref" -- openspec/specs 2>/dev/null) || continue
     sd=$("$bin/ccm-spec-delta" record "$rec_head" "$base_ref" 2>/dev/null) || continue
     want=$(jq -r '.spec_delta // empty | strings' <<<"$sd" 2>/dev/null)
     [ -n "$want" ] || continue
-    have=$(jq -r 'if .ccmagic | has("spec_delta") then (.ccmagic.spec_delta | tostring) else "" end' <<<"$rec")
-    [ "$have" = "$want" ] && continue
-    if [ -z "$have" ]; then
-      why="has no spec_delta key"
-    else
-      why="has \"spec_delta\": \"$have\""
-    fi
-    deny "ccmagic: the run record for PR #$rec_pr $why, but the PR head ${rec_head:0:7} adds the archive folder $want (ccm-spec-delta record $rec_head $base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \"spec_delta\": \"$want\" as the last key inside ccmagic, right after follow_ups, and post again."
+    why=$(jq -r --arg w "$want" '.ccmagic | if has("spec_delta") | not then "has no spec_delta key"
+      elif .spec_delta == $w then ""
+      elif .spec_delta == null then "has \"spec_delta\": null"
+      elif .spec_delta == "" then "has an empty spec_delta"
+      else "has \"spec_delta\": \(.spec_delta | tojson)" end' <<<"$rec")
+    [ -n "$why" ] || continue
+    msg="ccmagic: the run record for PR #$rec_pr $why, but the PR head ${rec_head:0:7} adds the archive folder $want (ccm-spec-delta record $rec_head $base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \"spec_delta\": \"$want\" as the last key inside ccmagic, right after follow_ups (before ci, when present), and post again."
+    if [ "$autonomous" = true ]; then deny "$msg"; fi
+    deny "$msg Only if the user explicitly says the record is right as it is, rerun the same command prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1."
   done < <(run_records)
 fi
 
@@ -273,7 +292,7 @@ is_sensitive() {
 always_included() {
   local f=context/commit-preferences.md
   [ -f "$f" ] || return 1
-  awk '/^## /{ on = ($0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, ""); print }' "$f" | grep -qxF -- "$1"
+  grep -qxF -- "$1" < <(awk '/^## /{ on = ($0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, ""); print }' "$f")
 }
 
 # Files the command would add to the index or commit.
@@ -357,7 +376,7 @@ if [ "$is_commit" = true ] && [ "$autonomous" = true ]; then
   . "$here/lib-commit.sh"
   subject=$(ccm_commit_subject "$cmd")
   if [ -n "$subject" ] && ! ccm_commit_subject_exempt "$subject" &&
-     ! printf '%s' "$subject" | grep -qE "$CCM_COMMIT_PATTERN"; then
+     ! grep -qE "$CCM_COMMIT_PATTERN" <<<"$subject"; then
     deny "ccmagic: commit subject does not follow the conventional-commit format, so the commit was not made. Rewrite the subject and commit again.
 $CCM_COMMIT_FORMAT_HELP
 Actual subject: $subject"

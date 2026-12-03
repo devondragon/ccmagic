@@ -5735,13 +5735,24 @@ skills_hooks_only_accept_tasks_done() {
 +#     or an argument, or in a --body-file, -F, --input, or body=@ file) holds a
 +#     version 2 run record ({\"ccmagic\": {\"version\": 2, ...}}) without an
 +#     \`openspec\` key, for a PR whose base has openspec/specs/. The guard runs
-+#     \`ccm-spec-delta record HEAD_SHA BASE\` (BASE the PR's base branch, read
-+#     with \`gh pr view\`); when it names an archive folder and the record's
-+#     \`spec_delta\` is missing or different, the post is denied, so Reeve's gate
-+#     never parks the PR with spec-mismatch for a key the run left out (RD-174).
-+#     Autonomous and interactive alike. Fails open: when the record, the
-+#     base, or the script's answer cannot be read, the post goes ahead and
-+#     Reeve's gate still checks it.
++#     \`ccm-spec-delta record HEAD_SHA BASE\`; when it names an archive folder
++#     and the record's \`spec_delta\` is missing or different, the post is
++#     denied, so Reeve's gate never parks the PR with spec-mismatch for a
++#     key the run left out (RD-174).
++#     BASE is the PR's base tip as GitHub reports it (baseRefOid), fetched
++#     when the checkout lacks it, never a local ref that may be stale.
++#     Autonomous: denied. No override.
++#     Interactive: denied until the user confirms; the command is then
++#     prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1.
++#     Fails open: when the record, the base, or the script's answer cannot be
++#     read, the post goes ahead and Reeve's gate still checks it. Not read: a
++#     body built with \$(...), a body file named through a variable or by a
++#     relative path after a cd, and posts made through an MCP tool.
+-has() { printf '%s' \"\$cmd\" | grep -qE \"\$1\"; }
++# A here-string, not a pipe: under pipefail, grep -q exiting at its first match
++# can kill the writer with SIGPIPE on a body bigger than the pipe buffer, and
++# the pipeline then reports no match.
++has() { grep -qE \"\$1\" <<<\"\$cmd\"; }
 +is_record=false
 +has 'ccm-review-route[^;&|]*[[:space:]]--record([[:space:]=]|\$)' && is_record=true
 +# A post that may carry a run record: checked below once the body is read.
@@ -5758,12 +5769,16 @@ skills_hooks_only_accept_tasks_done() {
 +# ---- run record spec_delta -------------------------------------------------
 +
 +# post_text: the text a post command sends: the command itself (a heredoc body
-+# is part of it), the same with \\\" and \\\\ unescaped when the record sits in a
-+# double-quoted argument, and every body file it names.
++# is part of it), the same with \\\" \\\\ \\\$ and \\\` unescaped when the record sits
++# in a double-quoted argument, the same with '\\'' turned back into ' when it
++# sits in a single-quoted one, and every body file it names by a literal path.
++# Not read: a body built with \$(...), a file named through a variable, or a
++# relative path after a cd in the same command.
 +post_text() {
 +  local f
 +  printf '%s\\n' \"\$cmd\"
-+  if has '\\\\\"ccmagic\\\\\"'; then printf '%s' \"\$cmd\" | perl -pe 's/\\\\([\"\\\\])/\$1/g'; echo; fi
++  if has '\\\\\"ccmagic\\\\\"'; then perl -pe 's/\\\\([\"\\\\\\\$\`])/\$1/g' <<<\"\$cmd\"; fi
++  case \$cmd in *\"'\\\\''\"*) perl -pe \"s/'\\\\\\\\''/'/g\" <<<\"\$cmd\" ;; esac
 +  while IFS= read -r f; do
 +    [ -n \"\$f\" ] && [ \"\$f\" != - ] && [ -f \"\$f\" ] && [ -r \"\$f\" ] && cat -- \"\$f\" && echo
 +  done < <(printf '%s' \"\$cmd\" | perl -ne '
@@ -5782,7 +5797,7 @@ skills_hooks_only_accept_tasks_done() {
 +  done < <(printf '%s' \"\$text\" | perl -0777 -ne 'while (/\\{\\s*\"ccmagic\"\\s*:/g) { print substr(\$_, \$-[0]), \"\\0\" }')
 +}
 +
-+if [ \"\$is_post\" = true ]; then
++if [ \"\$is_post\" = true ] && { [ \"\$autonomous\" = true ] || ! has_prefix CCMAGIC_ALLOW_SPEC_DELTA; }; then
 +  while IFS= read -r rec; do
 +    [ -n \"\$rec\" ] || continue
 +    # A Reeve spec ticket's record carries an \`openspec\` key and no
@@ -5793,31 +5808,41 @@ skills_hooks_only_accept_tasks_done() {
 +    rec_repo=\$(jq -r '.ccmagic.repo // empty | strings' <<<\"\$rec\")
 +    { [ -n \"\$rec_head\" ] && [ -n \"\$rec_pr\" ]; } || continue
 +    git rev-parse --verify --quiet \"\$rec_head^{commit}\" >/dev/null 2>&1 || continue
-+    base_name=\$(gh pr view \"\$rec_pr\" \${rec_repo:+--repo \"\$rec_repo\"} --json baseRefName -q .baseRefName 2>/dev/null) || continue
-+    [ -n \"\$base_name\" ] || continue
-+    base_ref=\"\"
-+    for r in \"origin/\$base_name\" \"\$base_name\"; do
-+      if git rev-parse --verify --quiet \"\$r^{commit}\" >/dev/null 2>&1; then base_ref=\$r; break; fi
-+    done
-+    [ -n \"\$base_ref\" ] || continue
++    # The base tip as GitHub has it, not the local ref, which can be stale:
++    # Reeve's gate lists the PR's files from the merge base with that tip, and
++    # a stale one would count another PR's archive folder as this PR's.
++    base=\$(gh pr view \"\$rec_pr\" \${rec_repo:+--repo \"\$rec_repo\"} --json baseRefName,baseRefOid 2>/dev/null) || continue
++    base_name=\$(jq -r '.baseRefName // empty | strings' <<<\"\$base\" 2>/dev/null)
++    base_ref=\$(jq -r '.baseRefOid // empty | strings' <<<\"\$base\" 2>/dev/null)
++    [[ \$base_ref =~ ^[0-9a-f]{40}\$ ]] || continue
++    if ! git rev-parse --verify --quiet \"\$base_ref^{commit}\" >/dev/null 2>&1; then
++      git fetch --quiet origin \"\$base_ref\" >/dev/null 2>&1 ||
++        { [ -n \"\$base_name\" ] && git fetch --quiet origin \"refs/heads/\$base_name\" >/dev/null 2>&1; } || true
++      git rev-parse --verify --quiet \"\$base_ref^{commit}\" >/dev/null 2>&1 || continue
++    fi
 +    # The rule applies only when the base has openspec/specs/ (SKILL.md Step 6).
 +    grep -q '/spec\\.md\$' < <(git ls-tree -r --name-only \"\$base_ref\" -- openspec/specs 2>/dev/null) || continue
 +    sd=\$(\"\$bin/ccm-spec-delta\" record \"\$rec_head\" \"\$base_ref\" 2>/dev/null) || continue
 +    want=\$(jq -r '.spec_delta // empty | strings' <<<\"\$sd\" 2>/dev/null)
 +    [ -n \"\$want\" ] || continue
-+    have=\$(jq -r 'if .ccmagic | has(\"spec_delta\") then (.ccmagic.spec_delta | tostring) else \"\" end' <<<\"\$rec\")
-+    [ \"\$have\" = \"\$want\" ] && continue
-+    if [ -z \"\$have\" ]; then
-+      why=\"has no spec_delta key\"
-+    else
-+      why=\"has \\\"spec_delta\\\": \\\"\$have\\\"\"
-+    fi
-+    deny \"ccmagic: the run record for PR #\$rec_pr \$why, but the PR head \${rec_head:0:7} adds the archive folder \$want (ccm-spec-delta record \$rec_head \$base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \\\"spec_delta\\\": \\\"\$want\\\" as the last key inside ccmagic, right after follow_ups, and post again.\"
++    why=\$(jq -r --arg w \"\$want\" '.ccmagic | if has(\"spec_delta\") | not then \"has no spec_delta key\"
++      elif .spec_delta == \$w then \"\"
++      elif .spec_delta == null then \"has \\\"spec_delta\\\": null\"
++      elif .spec_delta == \"\" then \"has an empty spec_delta\"
++      else \"has \\\"spec_delta\\\": \\(.spec_delta | tojson)\" end' <<<\"\$rec\")
++    [ -n \"\$why\" ] || continue
++    msg=\"ccmagic: the run record for PR #\$rec_pr \$why, but the PR head \${rec_head:0:7} adds the archive folder \$want (ccm-spec-delta record \$rec_head \$base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \\\"spec_delta\\\": \\\"\$want\\\" as the last key inside ccmagic, right after follow_ups (before ci, when present), and post again.\"
++    if [ \"\$autonomous\" = true ]; then deny \"\$msg\"; fi
++    deny \"\$msg Only if the user explicitly says the record is right as it is, rerun the same command prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1.\"
 +  done < <(run_records)
 +fi
 +
 -      deny \"ccmagic: autonomous runs never force-push (target: \${target:-unknown}). If the branch has diverged, rebase onto the remote (git pull --rebase) and push normally; if that conflicts, return needs-human.\"
 +      deny \"ccmagic: autonomous runs never force-push (target: \${target:-unknown}). If the branch has diverged, rebase onto the remote (git pull --rebase origin \${target:-<branch>}) and push normally; if that conflicts, return needs-human.\"
+-  awk '/^## /{ on = (\$0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, \"\"); print }' \"\$f\" | grep -qxF -- \"\$1\"
++  grep -qxF -- \"\$1\" < <(awk '/^## /{ on = (\$0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, \"\"); print }' \"\$f\")
+-     ! printf '%s' \"\$subject\" | grep -qE \"\$CCM_COMMIT_PATTERN\"; then
++     ! grep -qE \"\$CCM_COMMIT_PATTERN\" <<<\"\$subject\"; then
 -  ccmagic:auto-work|ccmagic:auto-feedback|ccmagic:auto-validate|ccmagic:auto-finish|ccmagic:auto-push) allowed=\"done needs-human\" ;;
 +  ccmagic:auto-work|ccmagic:auto-feedback|ccmagic:auto-validate|ccmagic:auto-finish|ccmagic:auto-push|ccmagic:auto-visual) allowed=\"done needs-human\" ;;
 -  r=\"\$lead Continue from Step 0: read autonomous-contract.md, run ccm-context, then run Steps 1 to 6 through run_step. If the work step finds the change already made and the PR open, that is its done. \$end_rule\"
@@ -7553,8 +7578,10 @@ sdg_repo() {
   sd_hand_archive 2026-12-03-rv-12-count-display
   SDG_FOLDER=openspec/changes/archive/2026-12-03-rv-12-count-display
   SDG_HEAD=$(git rev-parse HEAD)
-  pr_open
+  sdg_pr "$(git rev-parse main)"
 }
+# sdg_pr OID: PR #7's gh view, with base main at OID as GitHub reports it.
+sdg_pr() { fx pr-view "{\"number\":7,\"state\":\"OPEN\",\"baseRefName\":\"main\",\"baseRefOid\":\"$1\",\"headRefOid\":\"$SDG_HEAD\"}"; }
 # sdg_record [EXTRA]: a version 2 run record for PR #7 at SDG_HEAD; EXTRA is
 # appended inside ccmagic after follow_ups (with its leading comma).
 sdg_record() {
@@ -7571,10 +7598,75 @@ guard_spec_delta_missing_is_denied() {
   sdg_repo
   hook "$(sdg_post "$(sdg_record)")"
   check "$(denied)" "deny"
-  [[ $(sdg_reason) == *"has no spec_delta key"*"\"spec_delta\": \"$SDG_FOLDER\" as the last key inside ccmagic"* ]]
-  # Autonomous agents get the same answer.
+  [[ $(sdg_reason) == *"has no spec_delta key"*"\"spec_delta\": \"$SDG_FOLDER\" as the last key inside ccmagic, right after follow_ups (before ci, when present)"*CCMAGIC_ALLOW_SPEC_DELTA=1* ]]
+  # Autonomous agents get the same answer, with no override.
   hook "$(sdg_post "$(sdg_record)")" ccmagic:auto-finish
   check "$(denied)" "deny"
+  [[ $(sdg_reason) != *CCMAGIC_ALLOW_SPEC_DELTA* ]]
+}
+
+# The interactive override, which an autonomous run never gets.
+guard_spec_delta_interactive_override() {
+  sdg_repo
+  hook "CCMAGIC_ALLOW_SPEC_DELTA=1 $(sdg_post "$(sdg_record)")"
+  check "$(denied)" "allow"
+  hook "CCMAGIC_ALLOW_SPEC_DELTA=1 $(sdg_post "$(sdg_record)")" ccmagic:auto-finish
+  check "$(denied)" "deny"
+}
+
+# The reason names what the record has, by its JSON type.
+guard_spec_delta_reason_by_type() {
+  sdg_repo
+  hook "$(sdg_post "$(sdg_record ', "spec_delta": null')")"
+  check "$(denied)" "deny"
+  [[ $(sdg_reason) == *'has "spec_delta": null,'* ]]
+  hook "$(sdg_post "$(sdg_record ', "spec_delta": ""')")"
+  check "$(denied)" "deny"
+  [[ $(sdg_reason) == *'has an empty spec_delta,'* ]]
+  hook "$(sdg_post "$(sdg_record ', "spec_delta": 3')")"
+  check "$(denied)" "deny"
+  [[ $(sdg_reason) == *'has "spec_delta": 3,'* ]]
+}
+
+# A summary bigger than the pipe buffer is still read (a pipe into grep -q
+# could lose the match to SIGPIPE).
+guard_spec_delta_long_body() {
+  sdg_repo
+  local pad
+  pad=$(head -c 70000 /dev/zero | tr '\0' 'x')
+  hook "$(sdg_post "$pad
+$(sdg_record)
+$pad")"
+  check "$(denied)" "deny"
+  hook "$(sdg_post "$pad
+$(sdg_record ", \"spec_delta\": \"$SDG_FOLDER\"")")"
+  check "$(denied)" "allow"
+}
+
+# A local base ref that is behind the PR's base on GitHub: Reeve merged a newer
+# main, with another PR's archive folder, into a branch that archives nothing.
+# The merge base with the stale ref would count that folder as this PR's.
+guard_spec_delta_uses_the_github_base() {
+  sd_repo
+  command rm -rf "$SDC"
+  echo '// refactor' >>src/counter.js && gcommit 'refactor: counter'
+  local old new
+  old=$(git rev-parse main)
+  git checkout -q main
+  mkdir -p openspec/changes/archive/2026-12-02-rv-99-other
+  echo other >openspec/changes/archive/2026-12-02-rv-99-other/proposal.md
+  gcommit 'feat: rv-99 (#99)'
+  new=$(git rev-parse HEAD)
+  git checkout -q fix/rv-12
+  g merge -q --no-edit main
+  SDG_HEAD=$(git rev-parse HEAD)
+  git update-ref refs/heads/main "$old"
+  # Against the stale local main the other folder looks like this PR's.
+  sd record "$SDG_HEAD" main
+  check "$(jqval .spec_delta)" "openspec/changes/archive/2026-12-02-rv-99-other"
+  sdg_pr "$new"
+  hook "$(sdg_post "$(sdg_record)")"
+  check "$(denied)" "allow"
 }
 
 guard_spec_delta_matching_is_allowed() {
@@ -7597,7 +7689,7 @@ guard_spec_delta_no_archive_is_allowed() {
   command rm -rf "$SDC"
   echo '// refactor' >>src/counter.js && gcommit 'refactor: counter'
   SDG_HEAD=$(git rev-parse HEAD)
-  pr_open
+  sdg_pr "$(git rev-parse main)"
   hook "$(sdg_post "$(sdg_record)")"
   check "$(denied)" "allow"
   hook "$(sdg_post "$(sdg_record ', "spec_delta": "none"')")"
@@ -7628,8 +7720,18 @@ guard_spec_delta_reads_body_files_and_quoted_bodies() {
   check "$(denied)" "deny"
   hook "gh api repos/acme/app/issues/7/comments -F body=@$T/body.md"
   check "$(denied)" "deny"
-  # The record inside a double-quoted --body, its quotes escaped.
-  hook "gh pr comment 7 --body \"$(sdg_record | sed 's/"/\\"/g')\""
+  # The record inside a double-quoted --body, its quotes escaped, with a $
+  # and backticks in it, escaped as the shell needs.
+  local rec
+  # shellcheck disable=SC2016 # a literal $5 and backticks in the record
+  rec=$(sdg_record | sed 's/"r1"/"cost $5, `x`"/')
+  # shellcheck disable=SC2001 # one bracket class; ${rec//} would need four
+  rec=$(sed 's/[\\"$`]/\\&/g' <<<"$rec")
+  hook "gh pr comment 7 --body \"$rec\""
+  check "$(denied)" "deny"
+  # Inside a single-quoted --body, with an apostrophe written '\''.
+  rec=$(sdg_record | sed "s/\"r1\"/\"the run's\"/")
+  hook "gh pr comment 7 --body '${rec//\'/\'\\\'\'}'"
   check "$(denied)" "deny"
 }
 
@@ -7639,7 +7741,11 @@ guard_spec_delta_fails_open() {
   fx_err pr-view 'HTTP 502' 1
   hook "$(sdg_post "$(sdg_record)")"
   check "$(denied)" "allow"
-  pr_open
+  # A base tip the checkout lacks and cannot fetch (no origin here).
+  sdg_pr 1111111111111111111111111111111111111111
+  hook "$(sdg_post "$(sdg_record)")"
+  check "$(denied)" "allow"
+  sdg_pr "$(git rev-parse main)"
   SDG_HEAD=0123456789abcdef0123456789abcdef01234567
   hook "$(sdg_post "$(sdg_record)")"
   check "$(denied)" "allow"
