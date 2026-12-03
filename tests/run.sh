@@ -2741,6 +2741,47 @@ validate_ci_confirm_untracked_source_file_is_not_applicable() {
   check "$(jq -c .sandbox_untracked <<<"$OUT")" '[".cargo/config.toml"]'
 }
 
+# An untracked nested repository is listed as a directory ending in `/`, which
+# is not a regular file: it is source, below the root and at it alike.
+validate_ci_confirm_untracked_nested_repo_is_not_applicable() {
+  ci_head_pr
+  mkdir -p src/vendor/lib .cargo/inner
+  git -C src/vendor/lib init -q
+  git -C .cargo/inner init -q
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "not-applicable,1"
+  [[ $(jqval .reason) == *"(.cargo/inner/, src/vendor/lib/)"* ]]
+}
+
+# Untracked content inside a submodule is a change to the submodule.
+validate_ci_confirm_submodule_untracked_content_is_not_applicable() {
+  git init -q "$T/subsrc"
+  git -C "$T/subsrc" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  git -c protocol.file.allow=always submodule -q add "$T/subsrc" sub
+  git -c user.email=t@t -c user.name=t commit -qm sub
+  ci_head_pr
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "ci-green,0"
+  echo x >sub/new.ts
+  run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "not-applicable,1"
+  [[ $(jqval .reason) == *"uncommitted changes to tracked files"* ]]
+}
+
+# A git that cannot list the untracked files is not a clean tree.
+validate_ci_confirm_ls_files_failure_is_not_applicable() {
+  ci_head_pr
+  mkdir -p "$T/gitbin"
+  printf '#!/bin/sh
+[ "$1" = ls-files ] && exit 128
+exec %s "$@"
+' "$(command -v git)" >"$T/gitbin/git"
+  chmod +x "$T/gitbin/git"
+  PATH="$T/gitbin:$PATH" run "$BIN/ccm-validate" --ci-confirm
+  check "$(jqval .status),$RC" "not-applicable,1"
+  [[ $(jqval .reason) == *"git ls-files failed"* ]]
+}
+
 # ---- ccm-validate: missing dependencies (RV-86) ----------------------------
 
 validate_installs_missing_deps_with_npm_ci() {
