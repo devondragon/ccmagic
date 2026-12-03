@@ -5657,7 +5657,7 @@ null
   grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | qgrep -F '(`feature:`)' || missing+=" pr-feedback:feature"
   grep -qF '**Severity in a follow-up.**' "$c" || missing+=" contract:severity"
   section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | qgrep -F 'kept by Reeve' || missing+=" changelog"
-  check "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" "3.34.0"
+  check "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" "3.34.1"
   check "${missing# }" ""
 }
 
