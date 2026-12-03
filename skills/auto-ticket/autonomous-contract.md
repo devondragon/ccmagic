@@ -477,10 +477,10 @@ One more kind is never a `[fix-now]` item, since it is planned work and not a de
 `needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (cost: {cost}). B: {option} (cost: {cost}). Recommended: {letter}. {why, in one sentence}`
 
 - Each option names a concrete change (what changes, and where) or a concrete keep (what stays as it is, and what that leaves open). "Make the change", "fix it", or "keep the current behavior" alone is not an option.
-- The letters run `A:`, `B:`, in order from A, at least two. Add `C:` only for a real third option, and stop at `D:`.
+- The letters run `A:`, `B:`, in order from A, at least two. Add `C:` and `D:` only for real extra options, never `E:` or later.
 - `cost:` says what choosing the option costs: code to write and keep, latency, a migration, behavior users lose, or a risk left open.
 - `Recommended:` names one of the options, and the sentence after it says why.
-- No other `A:` to `F:` or `(A)` to `(F)` appears on the line, and the word "recommend" appears only in the `Recommended:` part: Reeve reads those as option markers and as the recommendation.
+- No other option marker appears on the line. Reeve reads any capital A to F that follows the start of the text, a space, `(`, `;`, or `,` (with an optional `(` before the letter) and is followed by `)` or `:` and a space as an option marker, so `B) `, `(B) `, `(B: `, and `, B: ` are markers as much as `B: `. Outside the options, write such a letter without the `)` or `:` after it (`plan B is slower`, not `plan B: slower` or `see (B) above`). The word "recommend" appears only in the `Recommended:` part.
 - The item stays on one line and under 500 characters (Reeve keeps the first 600). When it runs long, shorten the problem and the costs, never the letters or the `Recommended:` part.
 - `[{severity}]` is the review's bracketed severity (*Severity in a follow-up* above). An item from a step with no severity (pr-feedback) leaves it out.
 

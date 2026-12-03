@@ -15,6 +15,8 @@
 #   - A: <option> (for: <reasons>; against: <reasons>)
 #   - B: <option> (for: <reasons>; against: <reasons>)
 #   Recommended: A. <why>
+# An option may leave out `for:` when the source item states none:
+#   - B: <option> (against: <reasons>)
 # Questions are numbered q1, q2, ... in order; each has at least two options,
 # lettered A, B, ... in order, and exactly one Recommended line naming one of
 # its options.
@@ -190,8 +192,8 @@ lines=$(tr -d '\r' | awk -v carried="$carried" '
     l = substr($0, 3, 1); opts++
     if (l != letter(opts)) problem("option-order", "q" q " option " l " should be " letter(opts))
     offered[l] = 1
-    if ($0 !~ /\(for: [^;]*[^[:space:];][^;]*; against: .*[^[:space:])].*\)[[:space:]]*$/)
-      problem("option-shape", "q" q " option " l " does not end with (for: ...; against: ...)")
+    if ($0 !~ /\((for: [^;]*[^[:space:];][^;]*; )?against: .*[^[:space:])].*\)[[:space:]]*$/)
+      problem("option-shape", "q" q " option " l " does not end with (for: ...; against: ...) or (against: ...)")
     next
   }
   q && /^Recommended: / {

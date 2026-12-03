@@ -5613,8 +5613,11 @@ null
   grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | qgrep -F '(`feature:`)' || missing+=" pr-feedback:feature"
   grep -qF '**Severity in a follow-up.**' "$c" || missing+=" contract:severity"
   section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | qgrep -F 'kept by Reeve' || missing+=" changelog"
-  # The plugin is at this release or a later one.
-  check "$(printf '%s\n' 3.34.0 "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" | sort -V | head -1)" "3.34.0"
+  # The plugin is at this release or a later one, with one version in both manifests.
+  local pv mv
+  pv=$(jq -r '.version // "null"' "$ROOT/.claude-plugin/plugin.json"); mv=$(jq -r '.plugins[0].version // "null"' "$ROOT/.claude-plugin/marketplace.json")
+  [ "$pv" != null ] && [ "$pv" = "$mv" ] || missing+=" version-mismatch:$pv/$mv"
+  check "$(printf '%s\n' 3.34.0 "$pv" | sort -V | head -1)" "3.34.0"
   check "${missing# }" ""
 }
 
@@ -5748,7 +5751,7 @@ decision_shape() {
       $s =~ s/\s+or$//i; $s =~ s/[\s.;,]+$//;
       $s = substr($s, 1) if $s =~ /^\(/ && $n->($s, "(") > $n->($s, ")");
       $s = substr($s, 0, -1) if $s =~ /\)$/ && $n->($s, ")") > $n->($s, "(");
-      $s =~ s/[\s.;,]+$//; push @o, $s;
+      $s =~ s/[\s.;,]+$//; exit 0 if $s eq ""; push @o, $s;
     }
     (my $q = substr($t, 0, $m[0][0])) =~ s/[\s:;,(-]+$//;
     $rec = undef unless defined $rec && grep { chr(65 + $_) eq $rec } 0 .. $#m;
@@ -5771,17 +5774,34 @@ skills_decision_follow_up_form() {
   qgrep -F 'Reeve builds its decision question from that text alone' "$ROOT/skills/auto-ticket/follow-up-record.md" || missing+=" record:reeve"
   qgrep -F 'When the item gives its options and recommendation (contract §11, *Decision follow-ups*), use those' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:filed"
   qgrep -F 'in the §11 *Decision follow-ups* form' "$c" || missing+=" contract:file_followup"
+  # The work step: a fix pass's decision decline and its own decision items (review of PR #134, item 1).
+  qgrep -F 'for a `needs a decision` decline, `{why}` is the problem, the lettered options each with `(cost: ...)`, and `Recommended: {letter}. {why}`' "$ROOT/skills/work-ticket/SKILL.md" || missing+=" work:decline"
+  qgrep -F "${form/\[\{severity\}\] /}" "$ROOT/skills/work-ticket/SKILL.md" || missing+=" work:form"
+  qgrep -F 'not as a sentence ending in "needs a human decision"' "$ROOT/skills/work-ticket/SKILL.md" || missing+=" work:no-sentence"
+  qgrep -F 'including a fix pass'"'"'s `declined: needs a decision:` reason' "$ROOT/agents/auto-work.md" || missing+=" auto-work:form"
+  # Step 6 takes for: only from the item (item 7).
+  qgrep -F 'the recommended option'"'"'s `for:` is the `Recommended:` reason' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:for-rec"
+  qgrep -F 'Never invent a `for:`.' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:no-invented-for"
+  # The release: both manifests carry one version, at least 3.35.0.
+  local pv mv
+  pv=$(jq -r '.version // "null"' "$ROOT/.claude-plugin/plugin.json"); mv=$(jq -r '.plugins[0].version // "null"' "$ROOT/.claude-plugin/marketplace.json")
+  [ "$pv" != null ] && [ "$pv" = "$mv" ] || missing+=" version-mismatch:$pv/$mv"
   # The rules Reeve's parser depends on.
-  for k in 'never "make the change" or "keep the current behavior" alone' 'keep the item under 500 characters' 'the word "recommend" only in the `Recommended:` part'; do
+  for k in 'never "make the change" or "keep the current behavior" alone' 'keep the item under 500 characters' 'the word "recommend" only in the `Recommended:` part' \
+    'with `C:` and `D:` only for real extra options and never `E:` or later' 'Reeve reads any capital A to F after the start, a space, `(`, `;`, or `,`' 'not `plan B: slower` or `see (B) above`'; do
     grep -F '**Decision follow-ups**' "$r" | qgrep -F "$k" || missing+=" review:rule[$k]"
   done
   for k in '"Make the change", "fix it", or "keep the current behavior" alone is not an option' 'under 500 characters (Reeve keeps the first 600)' \
-    'No other `A:` to `F:` or `(A)` to `(F)` appears on the line' 'writes `{why}` the same way'; do
+    'Reeve reads any capital A to F that follows the start of the text, a space, `(`, `;`, or `,` (with an optional `(` before the letter) and is followed by `)` or `:` and a space as an option marker' \
+    '(`plan B is slower`, not `plan B: slower` or `see (B) above`)' 'Add `C:` and `D:` only for real extra options, never `E:` or later.' 'writes `{why}` the same way'; do
     section "$c" '^## 11\. Finding policy' '^## 12' | qgrep -F "$k" || missing+=" contract:rule[$k]"
   done
   # The release, and its install order: Reeve keeps 600 characters first.
-  section "$ROOT/CHANGELOG.md" '^## \[3\.35\.0\]' '^## \[3\.34\.0\]' | qgrep -F "only after Reeve's change for RV-221 is deployed there" || missing+=" changelog-order"
-  check "$(printf '%s\n' 3.35.0 "$(jq -r .version "$ROOT/.claude-plugin/plugin.json")" "$(jq -r '.plugins[0].version' "$ROOT/.claude-plugin/marketplace.json")" | sort -V | head -1)" "3.35.0" || missing+=" version"
+  for k in "Upgrade Reeve first" "only after Reeve's change for RV-221 (devondragon/reeve#371) is deployed there" \
+    'shows the item'"'"'s options with no recommendation' 'drops the closing parenthesis of the last option'"'"'s `(cost: ...)`' 'When `B:` starts past 300, it shows its two generic options'; do
+    section "$ROOT/CHANGELOG.md" '^## \[3\.35\.0\]' '^## \[3\.34\.0\]' | qgrep -F "$k" || missing+=" changelog[$k]"
+  done
+  [ "$(printf '%s\n' 3.35.0 "$pv" | sort -V | head -1)" = 3.35.0 ] || missing+=" version-old:$pv"
   # The contract's example is one line under 500 characters that Reeve reads
   # as a question with three options, each with its cost, and a recommendation.
   ex=$(section "$c" '^\*\*Decision follow-ups\.\*\*' '^\*\*The review verdict' | awk '/^```text$/ { inb = 1; next } inb && /^```$/ { exit } inb')
@@ -5813,6 +5833,8 @@ Recommended: none"
   check "$(decision_shape 'Pick one: A: keep; B: drop. Recommended: D' | tail -1)" "Recommended: none"
   check "$(decision_shape 'needs a decision: [High] every request reloads the index; make the change or keep it')" ""
   check "$(decision_shape 'Plan A: do it all')" ""
+  # An empty option gives no shape, as in Reeve.
+  check "$(decision_shape 'Which? A: ; B: y. Recommended: B')" ""
   check "$(decision_shape 'Retry? A: keep the backoff recommended a while ago (cost: none). B: drop it (cost: load). Recommended: B. Load matters.')" "Retry?
 A: keep the backoff recommended a while ago (cost: none)
 B: drop it (cost: load)
@@ -5858,6 +5880,9 @@ followup_decision_shape_passes() {
     '- A: Yes (for: clients use it; against: two paths)' '- B: No (for: one path; against: a breaking change)' \
     'Recommended: B. Nothing calls it.' 'Follow-up key: AuthGuard.canActivate' | sed 's/$/\r/')
   check "$RC,$(jqval .questions),$(fu_rules)" "0,2,"
+  # An option may leave out for: when its source item stated none (Step 6, RV-221).
+  fu_check < <(fu_decision | sed 's/^- B: Reword the rule to exclude it (for: no code change; against:/- B: Reword the rule to exclude it (against:/')
+  check "$RC,$(fu_rules)" "0,"
 }
 
 followup_change_shape_passes() {

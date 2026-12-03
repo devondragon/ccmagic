@@ -31,6 +31,8 @@ follow_ups: [<any tickets or deferrals noted>]
 requested_state: <In Review on done; omit on needs-human and on a fix pass>
 ```
 
+A `follow_ups:` item that needs an owner's choice, including a fix pass's `declined: needs a decision:` reason, names the problem, lettered options each with `(cost: ...)`, and `Recommended: {letter}. {why}`, in contract §11's *Decision follow-ups* form, as the preloaded work-ticket says.
+
 <!-- ccmagic:spec-only -->
 **Only when the grounding block has a `spec:` section** (a Reeve spec ticket): follow the preloaded work-ticket's spec-ticket rules (the Step 1 check, the section rules or the archive procedure in Step 5, and the Step 6 scope check), and add `tasks_done: [<ids>]` to the handshake right after `follow_ups:`, as its *Handshake* section says, on every outcome (`[]` on a fix pass and for the archive).
 <!-- /ccmagic:spec-only -->
