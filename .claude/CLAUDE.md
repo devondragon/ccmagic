@@ -127,7 +127,8 @@ ccmagic/
 │   └── ccm-*                  # deterministic helpers skills call; print JSON
 │                              # (context, ci-status, merge-gate, pr-threads,
 │                              #  pr-reply, validate, review-route, review-guide,
-│                              #  post-review, doctor, external-review, ext)
+│                              #  post-review, doctor, external-review, ext,
+│                              #  openspec-check, spec-delta, base-sync)
 ├── hooks/
 │   ├── hooks.json             # PreToolUse guard, SubagentStop handshake, PostToolUse commit format
 │   ├── pre-tool-use-guard.sh  # merge gate, force push, secrets, commit format, run record spec_delta

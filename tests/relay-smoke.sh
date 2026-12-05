@@ -15,8 +15,8 @@
 # and the Cyrus prompt template from docs/cyrus-deployment.md, filled with a fake
 # Linear ticket. The top-level session writes .ccmagic-ticket.md and invokes
 # /ccmagic:auto-ticket, as Cyrus does. The sandbox's .claude/ccmagic.local.md
-# pins tracker: linear and merge_owner: reeve, so the run hands off without
-# merging. By default tools are granted as Cyrus grants them (plain Bash
+# pins tracker: linear and a merge_owner that names an external gate, so the
+# run hands off without merging. By default tools are granted as Cyrus grants them (plain Bash
 # included), so the run does not test the skills' own narrower allowed-tools
 # grants. --narrow-bash grants Bash only as git, gh, make, and the ccm-*
 # scripts by bare name (the set docs/cyrus-deployment.md lists for a harness

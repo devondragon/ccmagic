@@ -16,8 +16,8 @@
 #     `follow_ups:`;
 #   - `head:` starts its line, appears once, and is the full 40-character SHA
 #     of the checkout's HEAD (`git rev-parse HEAD`), the commit the review read.
-#     A merge gate binds the verdict to it (Reeve accepts the report only for a
-#     PR whose head is that commit).
+#     A merge gate binds the verdict to it (an external gate accepts the
+#     report only for a PR whose head is that commit).
 # Otherwise nothing is posted and `problems` lists what to fix.
 #
 # Output: posted   {posted: true, url, ticket_id, status, head}

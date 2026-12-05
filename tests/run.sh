@@ -13,17 +13,6 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 BIN=$ROOT/bin
 HOOKS=$ROOT/hooks
 FILTER=${1:-}
-# The commit a ticket without a Reeve spec block must behave exactly like
-# (RV-75): the spec-only regression tests compare the skill and agent files
-# against it, both sides with their spec-only blocks removed. One ref, set
-# here: the last commit before RV-75. A later change that is meant to alter
-# every ticket's behavior records its edits in $EVERY_TICKET_DIFF, which the
-# comparison must then equal (a squash merge leaves no commit on main to move
-# the baseline to). Regenerate it with
-#   CCM_WRITE_EVERY_TICKET_DIFF=1 bash tests/run.sh skills_non_spec
-# and review the diff of that file like any other change.
-SPEC_BASELINE=491a05cad5e520a648ce9eda411ccc75c560c5af
-EVERY_TICKET_DIFF=$ROOT/tests/every-ticket-since-baseline.diff
 PASS=0 FAIL=0 FAILED=()
 
 # ---- helpers ---------------------------------------------------------------
@@ -53,6 +42,9 @@ teardown() {
 # with EPIPE ("couldn't flush stdout: Broken pipe"), which fails the check.
 # BSD tools on macOS hide this, so a check can pass locally and fail on CI.
 qgrep() { grep "$@" >/dev/null; }
+
+# g ARGS...: git with a committer identity.
+g() { git -c user.email=t@t -c user.name=t "$@"; }
 
 # fx NAME JSON [RC] [STDERR]: write a gh stub fixture.
 fx() {
@@ -190,11 +182,11 @@ context_github_integer_argument() {
 }
 
 context_config_precedence() {
-  printf -- '---\nmerge_owner: reeve\nneeds_human_label: user-label\n---\n' >"$CCM_USER_CONFIG"
+  printf -- '---\nmerge_owner: mergebot\nneeds_human_label: user-label\n---\n' >"$CCM_USER_CONFIG"
   config $'needs_human_label: "project-label"   # comment\nci_timeout_minutes: 12'
   run "$BIN/ccm-context" --offline
   check "$(jqval .config.merge_owner),$(jqval .config.needs_human_label),$(jqval .config.ci_timeout_minutes),$(jqval .config.max_feedback_passes)" \
-    "reeve,project-label,12,3"
+    "mergebot,project-label,12,3"
 }
 
 context_draft_until_finish_default_off() {
@@ -231,7 +223,7 @@ skills_auto_ticket_base_sync_wired() {
   check "${missing# }" ""
 }
 
-# draft_until_finish (RV-106): the PR opens as a draft and only finish marks it ready.
+# draft_until_finish: the PR opens as a draft and only finish marks it ready.
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_draft_until_finish_wired() {
   local missing=
@@ -252,21 +244,21 @@ context_no_ticket_on_main() {
 # Project config from the base when the checkout has none (cclens CCL-20).
 context_config_from_base_when_checkout_has_none() {
   bs_origin
-  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: reeve\nmax_feedback_passes: 7\n---\n' "chore: ccmagic config"
+  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: mergebot\nmax_feedback_passes: 7\n---\n' "chore: ccmagic config"
   git fetch -q origin
   run "$BIN/ccm-context" --offline
-  check "$(jqval .config.merge_owner),$(jqval .config.max_feedback_passes),$(jqval .project_config)" "reeve,7,origin/main"
+  check "$(jqval .config.merge_owner),$(jqval .config.max_feedback_passes),$(jqval .project_config)" "mergebot,7,origin/main"
   # A checkout with its own copy reads that copy, except for who merges.
   config $'merge_owner: self\nmax_feedback_passes: 4'
   run "$BIN/ccm-context" --offline
-  check "$(jqval .config.merge_owner),$(jqval .config.max_feedback_passes),$(jqval .project_config)" "reeve,4,working-tree"
+  check "$(jqval .config.merge_owner),$(jqval .config.max_feedback_passes),$(jqval .project_config)" "mergebot,4,working-tree"
   # --config-ref reads the ref ahead of the checkout's copy.
   run "$BIN/ccm-context" --offline --config-ref origin/main
   check "$(jqval .config.max_feedback_passes),$(jqval .project_config)" "7,origin/main"
   # A --config-ref without the file falls through to the checkout, then the base.
   rm -f .claude/ccmagic.local.md
   run "$BIN/ccm-context" --offline --config-ref origin/nope
-  check "$(jqval .config.merge_owner),$(jqval .project_config)" "reeve,origin/main"
+  check "$(jqval .config.merge_owner),$(jqval .project_config)" "mergebot,origin/main"
 }
 
 context_no_project_config_anywhere() {
@@ -275,14 +267,14 @@ context_no_project_config_anywhere() {
 }
 
 # The PreToolUse guard reads the same config, so a merge under the base's
-# merge_owner: reeve is refused even from an old checkout.
+# merge_owner naming an external gate is refused even from an old checkout.
 guard_reads_merge_owner_from_base() {
   bs_origin
-  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: reeve\nautonomous: true\n---\n' "chore: ccmagic config"
+  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: mergebot\nautonomous: true\n---\n' "chore: ccmagic config"
   git fetch -q origin
   hook 'gh pr merge 7 --squash'
   check "$(denied)" "deny"
-  [[ $(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$OUT") == *"merge_owner is reeve"* ]]
+  [[ $(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$OUT") == *"merge_owner is mergebot"* ]]
 }
 
 # ---- ccm-base-sync -----------------------------------------------------------
@@ -333,12 +325,12 @@ basesync_up_to_date() {
 basesync_fast_forwards_a_stale_checkout() {
   bs_origin
   git checkout -q -b feature/CCL-20-x
-  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: reeve\n---\n' "chore: ccmagic config"
+  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: mergebot\n---\n' "chore: ccmagic config"
   bs sync --base main
   check "$(jqval .status),$RC,$(jqval .fast_forward),$(jqval .behind),$(jqval .pushed)" "merged,0,true,1,false"
   check "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"
   run "$BIN/ccm-context" --offline
-  check "$(jqval .config.merge_owner),$(jqval .project_config)" "reeve,working-tree"
+  check "$(jqval .config.merge_owner),$(jqval .project_config)" "mergebot,working-tree"
 }
 
 # CCL-39: a branch with its own commits, two behind main, gets a merge commit.
@@ -588,15 +580,15 @@ basesync_and_context_agree_on_the_base() {
 # Review finding 3: the branch's own copy cannot change who merges.
 guard_branch_cannot_override_base_merge_owner() {
   bs_origin
-  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: reeve\nmerge_handoff_state: Awaiting Merge\nmax_feedback_passes: 3\n---\n' "chore: ccmagic config"
+  upstream_commit .claude/ccmagic.local.md $'---\nmerge_owner: mergebot\nmerge_handoff_state: Awaiting Merge\nmax_feedback_passes: 3\n---\n' "chore: ccmagic config"
   git pull -q origin main
   git checkout -q -b feature/ENG-10-x
   config $'merge_owner: self\nmerge_handoff_state: Done\nmax_feedback_passes: 5'
   hook 'gh pr merge 7 --squash' ccmagic:auto-finish
   check "$(denied)" "deny"
-  [[ $(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$OUT") == *"merge_owner is reeve"* ]]
+  [[ $(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$OUT") == *"merge_owner is mergebot"* ]]
   run "$BIN/ccm-context" --offline
-  check "$(jqval .config.merge_owner),$(jqval .config.merge_handoff_state),$(jqval .config.max_feedback_passes)" "reeve,Awaiting Merge,5"
+  check "$(jqval .config.merge_owner),$(jqval .config.merge_handoff_state),$(jqval .config.max_feedback_passes)" "mergebot,Awaiting Merge,5"
   # With no base copy, the checkout's copy still decides.
   git update-ref -d refs/remotes/origin/main
   run "$BIN/ccm-context" --offline
@@ -921,33 +913,30 @@ ci_watch_returns_when_settled() {
   check "$(jqval .status),$RC" "green,0"
 }
 
-# ci.ignore in .reeve/policy.yml on the base branch (RV-74): advisory checks.
-COPILOT_POLICY='version: 1
-tiers:
-  reviewed: {default: true}
-ci:
-  required:
-    - { name: test, app: github-actions }
-  ignore:
-    - { name: copilot-pull-request-reviewer, app: github-actions }  # advisory
-'
+# Advisory checks: the CI policy an extension sets (the stub extension in
+# tests/stubs/ext-sample answers ci-policy with SAMPLE_CI_POLICY).
+COPILOT_POLICY='{"required":[{"name":"test","app":"github-actions"}],"ignore":[{"name":"copilot-pull-request-reviewer","app":"github-actions"}]}'
+
+# set_ci_policy JSON: turn on the stub extension with JSON as its CI policy.
+set_ci_policy() {
+  config 'extensions: [sample]'
+  export CCM_EXTENSIONS=$EXT_SAMPLE SAMPLE_CI_POLICY=$1
+}
 
 ci_ignore_failed_advisory_check_is_green() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot-pull-request-reviewer","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx check-runs '{"check_runs":[{"name":"test","app":{"slug":"github-actions"}},{"name":"copilot-pull-request-reviewer","app":{"slug":"github-actions"}}]}'
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$RC,$(jqval .reason)" "green,0,all counted checks passed; advisory, not counted (ci.ignore): copilot-pull-request-reviewer: FAILURE"
   check "$(jqval '.advisory | length'),$(jqval '.checks | length'),$(jqval '.checks[1].advisory')" "1,2,true"
-  # The policy is read from the PR's base branch, not the working tree.
-  grep -q 'contents/.reeve/policy.yml?ref=main' "$GH_FIXTURES/calls.log"
 }
 
 ci_ignore_unlisted_failure_still_fails() {
   pr_open
   fx pr-checks '[{"name":"lint","state":"FAILURE","bucket":"fail"},{"name":"copilot-pull-request-reviewer","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx check-runs '{"check_runs":[{"name":"lint","app":{"slug":"github-actions"}},{"name":"copilot-pull-request-reviewer","app":{"slug":"github-actions"}}]}'
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$RC,$(jqval .reason)" "failed,1,failing: lint; advisory, not counted (ci.ignore): copilot-pull-request-reviewer: FAILURE"
@@ -956,7 +945,7 @@ ci_ignore_unlisted_failure_still_fails() {
 ci_ignore_pending_advisory_check_is_not_waited_on() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot-pull-request-reviewer","state":"IN_PROGRESS","bucket":"pending"}]' 8
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx check-runs '{"check_runs":[{"name":"copilot-pull-request-reviewer","app":{"slug":"github-actions"}}]}'
   run "$BIN/ccm-ci-status" 7 --watch --wait-key k --timeout-minutes 30 --interval 0
   check "$(jqval .status),$RC" "green,0"
@@ -965,7 +954,7 @@ ci_ignore_pending_advisory_check_is_not_waited_on() {
 ci_ignore_other_app_is_counted() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot-pull-request-reviewer","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx check-runs '{"check_runs":[{"name":"copilot-pull-request-reviewer","app":{"slug":"someone-else"}}]}'
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$(jqval .reason),$(jqval '.advisory // "none"')" "failed,failing: copilot-pull-request-reviewer,none"
@@ -974,7 +963,7 @@ ci_ignore_other_app_is_counted() {
 ci_ignore_unreadable_app_matches_by_name_and_says_so() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot-pull-request-reviewer","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx_err check-runs 'Resource not accessible by personal access token (HTTP 403)' 1
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$(jqval '.advisory[0].owner_unverified')" "green,true"
@@ -983,11 +972,7 @@ ci_ignore_unreadable_app_matches_by_name_and_says_so() {
 ci_ignore_status_creator_is_checked() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"ext/advice","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy 'ci:
-  ignore:
-    - context: ext/advice
-      creator: bot
-'
+  set_ci_policy '{"ignore":[{"context":"ext/advice","creator":"bot"}]}'
   fx statuses '[{"context":"ext/advice","creator":{"login":"Bot"}}]'
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status)" "green"
@@ -999,52 +984,18 @@ ci_ignore_status_creator_is_checked() {
 ci_ignore_no_policy_changes_nothing() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot-pull-request-reviewer","state":"FAILURE","bucket":"fail"}]' 1
-  fx_err policy 'gh: Not Found (HTTP 404)' 1
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$(jqval '.policy_note // "none"')" "failed,none"
-}
-
-ci_ignore_policy_in_both_lists_ignores_nothing() {
-  pr_open
-  fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy 'ci:
-  required:
-    - { name: copilot }
-  ignore:
-    - { name: copilot, app: github-actions }
-'
-  run "$BIN/ccm-ci-status" 7
-  check "$(jqval .status),$(jqval .policy_note)" "failed,ci.ignore not applied: listed in both ci.required and ci.ignore: copilot; Reeve refuses this policy"
-}
-
-ci_ignore_unparseable_list_ignores_nothing() {
-  pr_open
-  fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy 'ci:
-  ignore: [{ name: copilot }]
-'
-  run "$BIN/ccm-ci-status" 7
-  check "$(jqval .status),$(jqval .policy_note)" "failed,ci.ignore not applied: ci.ignore is not a block list"
 }
 
 ci_ignore_only_advisory_checks_is_not_green() {
   pr_open
   workflows
   fx pr-checks '[{"name":"copilot","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy 'ci:
-  ignore:
-    - name: copilot
-'
+  set_ci_policy '{"ignore":[{"name":"copilot"}]}'
   fx_err protection 'gh: Branch not protected (HTTP 404)' 1
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$RC,$(jqval '.advisory[0].name')" "not-registered,2,copilot"
-}
-
-ci_ignore_green_reads_no_policy() {
-  pr_open
-  fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"}]'
-  run "$BIN/ccm-ci-status" 7
-  check "$(jqval .status),$(grep -c 'policy.yml' "$GH_FIXTURES/calls.log" || true)" "green,0"
 }
 
 # The Actions fallback (a fine-grained token gets 403 on check runs, as in Cyrus
@@ -1054,7 +1005,7 @@ ci_ignore_fallback_matches_jobs_not_workflows() {
   fx_err pr-checks 'GraphQL: Resource not accessible by personal access token (HTTP 403)' 1
   fx run-list '[{"databaseId":11,"workflowName":"CI","status":"completed","conclusion":"success"},{"databaseId":12,"workflowName":"Copilot","status":"completed","conclusion":"failure"}]'
   fx status '{"state":"pending","total_count":0,"statuses":[]}'
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx jobs-12 '{"jobs":[{"name":"copilot-pull-request-reviewer","status":"completed","conclusion":"failure"}]}'
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$RC,$(jqval .source),$(jqval '.advisory[0].name'),$(jqval '.advisory[0].owner_unverified // false')" "green,0,actions-fallback,copilot-pull-request-reviewer,false"
@@ -1067,7 +1018,7 @@ ci_ignore_fallback_counts_other_jobs_of_the_workflow() {
   fx_err pr-checks 'HTTP 403' 1
   fx run-list '[{"databaseId":12,"workflowName":"Copilot","status":"completed","conclusion":"failure"}]'
   fx status '{"state":"pending","total_count":0,"statuses":[]}'
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx jobs-12 '{"jobs":[{"name":"copilot-pull-request-reviewer","status":"completed","conclusion":"failure"},{"name":"other","status":"completed","conclusion":"failure"}]}'
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$(jqval .reason)" "failed,failing: other; advisory, not counted (ci.ignore): copilot-pull-request-reviewer: failure"
@@ -1078,10 +1029,7 @@ ci_ignore_fallback_never_matches_a_workflow_name() {
   fx_err pr-checks 'HTTP 403' 1
   fx run-list '[{"databaseId":12,"workflowName":"Copilot","status":"completed","conclusion":"failure"}]'
   fx status '{"state":"pending","total_count":0,"statuses":[]}'
-  fx policy 'ci:
-  ignore:
-    - name: Copilot
-'
+  set_ci_policy '{"ignore":[{"name":"Copilot"}]}'
   fx_err jobs-12 'HTTP 403' 1
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$(jqval .reason)" "failed,failing: Copilot"
@@ -1092,38 +1040,23 @@ ci_ignore_fallback_job_from_listed_app_only() {
   fx_err pr-checks 'HTTP 403' 1
   fx run-list '[{"databaseId":12,"workflowName":"Copilot","status":"in_progress","conclusion":null}]'
   fx status '{"state":"pending","total_count":0,"statuses":[]}'
-  fx policy 'ci:
-  ignore:
-    - { name: copilot-pull-request-reviewer, app: some-other-app }
-'
+  set_ci_policy '{"ignore":[{"name":"copilot-pull-request-reviewer","app":"some-other-app"}]}'
   fx jobs-12 '{"jobs":[{"name":"copilot-pull-request-reviewer","status":"in_progress","conclusion":null}]}'
   run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$(jqval .reason)" "pending,running: copilot-pull-request-reviewer"
 }
 
-ci_ignore_parses_quoted_commas_in_flow_entries() {
-  pr_open
-  fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"lint, strict","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy 'ci:
-  ignore:
-    - { name: "lint, strict" }
-'
-  run "$BIN/ccm-ci-status" 7
-  check "$(jqval .status),$(jqval '.advisory[0].name')" "green,lint, strict"
-}
-
 merge_gate_passes_with_failed_advisory_check() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot-pull-request-reviewer","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx check-runs '{"check_runs":[{"name":"copilot-pull-request-reviewer","app":{"slug":"github-actions"}}]}'
   run "$BIN/ccm-merge-gate" 7
   check "$(jqval .pass),$RC,$(jqval '.ci.advisory[0].name')" "true,0,copilot-pull-request-reviewer"
 }
 
 
-
-# ---- ccm-ci-status --attribute (RV-165) -------------------------------------
+# ---- ccm-ci-status --attribute ---------------------------------------------
 
 # A failed `test` job (job 555 of run 9) on the PR head, and the base tip base1.
 attr_red_test() {
@@ -1302,8 +1235,8 @@ merge_gate_unreadable_pr() {
   check "$(jqval .pass),$RC" "false,3"
 }
 
-merge_gate_red_ci_handoff_under_reeve() {
-  config 'merge_owner: reeve'
+merge_gate_red_ci_handoff_under_external_gate() {
+  config 'merge_owner: mergebot'
   attr_red_test
   fx_err logs-555 'HTTP 403' 1
   base_runs '[]'
@@ -1317,11 +1250,11 @@ merge_gate_red_ci_handoff_refused_under_self() {
   fx_err logs-555 'HTTP 403' 1
   base_runs '[]'
   run "$BIN/ccm-merge-gate" 7 --red-ci-handoff
-  check "$(jqval .pass),$RC,$(jqval .ci_handoff),$(jqval .ci_handoff_refused)" "false,1,null,merge_owner is self, not reeve"
+  check "$(jqval .pass),$RC,$(jqval .ci_handoff),$(jqval .ci_handoff_refused)" "false,1,null,merge_owner is self, so no external gate owns the merge"
 }
 
 merge_gate_red_ci_handoff_refused_when_the_prs() {
-  config 'merge_owner: reeve'
+  config 'merge_owner: mergebot'
   attr_red_test
   fx logs-555 'log text'
   base_runs '[{"name":"test (ubuntu-latest)","status":"completed","conclusion":"success"}]'
@@ -1330,7 +1263,7 @@ merge_gate_red_ci_handoff_refused_when_the_prs() {
 }
 
 merge_gate_red_ci_handoff_keeps_other_blockers() {
-  config 'merge_owner: reeve'
+  config 'merge_owner: mergebot'
   attr_red_test
   pr_open CONFLICTING
   fx_err logs-555 'HTTP 403' 1
@@ -1339,8 +1272,8 @@ merge_gate_red_ci_handoff_keeps_other_blockers() {
   check "$(jqval .pass),$(jqval '.blockers | join(";")'),$(jqval '.ci_handoff.checks[0]')" "false,merge conflicts with main,test (ubuntu-latest)"
 }
 
-merge_gate_without_handoff_flag_blocks_red_ci_under_reeve() {
-  config 'merge_owner: reeve'
+merge_gate_without_handoff_flag_blocks_red_ci_under_external_gate() {
+  config 'merge_owner: mergebot'
   attr_red_test
   fx_err logs-555 'HTTP 403' 1
   base_runs '[]'
@@ -1356,7 +1289,7 @@ guard_ignores_other_commands() {
   check "$(test -f "$GH_FIXTURES/calls.log" && echo called || echo none)" "none"
 }
 
-# RV-165: a red CI that is not the PR's never lets an autonomous run merge.
+# A red CI that is not the PR's never lets an autonomous run merge.
 guard_red_ci_not_attributable_still_denies_merge() {
   attr_red_test
   fx_err logs-555 'HTTP 403' 1
@@ -1406,13 +1339,13 @@ guard_autonomous_config_counts_as_autonomous() {
   check "$(denied)" "deny"
 }
 
-guard_reeve_never_merges_autonomously() {
-  config 'merge_owner: reeve'
+guard_external_gate_never_merges_autonomously() {
+  config 'merge_owner: mergebot'
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"}]'
   hook 'gh pr merge 7 --squash' ccmagic:auto-finish
   check "$(denied)" "deny"
-  [[ $(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$OUT") == *reeve* ]]
+  [[ $(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$OUT") == *"merge_owner is mergebot"*"handed off to mergebot"* ]]
 }
 
 guard_interactive_merge_guard_on() {
@@ -1753,7 +1686,7 @@ stop_other_agents_ignored() {
   check "$(blocked)" "allow"
 }
 
-# ---- subagent-stop-orchestrator (RV-80) ----------------------------------------
+# ---- subagent-stop-orchestrator ----------------------------------------------
 
 # orch_transcript FILE SKILL_DIR TOOL_USE_JSON...: write a forked-skill
 # transcript in the shape Claude Code 2.1.286 writes (checked with a live
@@ -2009,7 +1942,7 @@ postreview_keys_out_of_order_refused() {
   [[ $(problems) == *"in the order \`status:\`, \`head:\`, \`reason:\`, \`follow_ups:\`"* ]]
 }
 
-# RV-1: the handshake names the commit the review read, so a merge gate can
+# The handshake names the commit the review read, so a merge gate can
 # bind the verdict to the PR head. The script checks it against the checkout.
 postreview_missing_head_refused() {
   local head
@@ -2493,7 +2426,7 @@ validate_jvm_without_wrapper_uses_tool_name() {
   check "$(commands)" '-|-|-|sh ./mvnw -B test|sh ./mvnw -B verify'
 }
 
-# ---- ccm-validate: test rerun and --ci-confirm (RV-166) ---------------------
+# ---- ccm-validate: test rerun and --ci-confirm ------------------------------
 
 # fake_runner NAME BODY: a test runner stub in $T/bin that logs its arguments
 # to $T/NAME.log, one line per call, then runs BODY with the call number in $n.
@@ -2659,7 +2592,7 @@ validate_ci_confirm_advisory_failure_is_not_green() {
   # ccm-ci-status is green with the ci.ignore check set aside, but a failed
   # advisory check may be the test job: not green for --ci-confirm.
   ci_head_pr '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"copilot-pull-request-reviewer","state":"FAILURE","bucket":"fail"}]' 1
-  fx policy "$COPILOT_POLICY"
+  set_ci_policy "$COPILOT_POLICY"
   fx check-runs '{"check_runs":[{"name":"test","app":{"slug":"github-actions"}},{"name":"copilot-pull-request-reviewer","app":{"slug":"github-actions"}}]}'
   run "$BIN/ccm-validate" --ci-confirm
   check "$(jqval .status),$RC,$(jqval .ci.status),$(jqval '.ci.advisory[0].name')" "ci-not-green,1,green,copilot-pull-request-reviewer"
@@ -2708,7 +2641,7 @@ validate_ci_confirm_not_applicable_without_pushed_clean_head() {
   check "$RC" "4"
 }
 
-# RV-227: the untracked files a Cyrus sandbox leaves at the repository root
+# The untracked files a Cyrus sandbox leaves at the repository root
 # (mount points for .cargo, .husky, .mvn, .yarn, .devcontainer, and the
 # dotfiles), a /dev/null device mount, and files git ignores do not make the
 # tree dirty, so green CI on HEAD still stands in for the local failure.
@@ -2789,7 +2722,7 @@ exec %s "$@"
   [[ $(jqval .reason) == *"git ls-files failed"* ]]
 }
 
-# ---- ccm-validate: missing dependencies (RV-86) ----------------------------
+# ---- ccm-validate: missing dependencies -------------------------------------
 
 validate_installs_missing_deps_with_npm_ci() {
   seed_pkg '{"lint":"true","test":"test -d node_modules"}' "$DEPS"
@@ -3840,7 +3773,7 @@ ticket_url_base: https://github.com/acme/app/issues/'
 
 doctor_quick_only_project_areas() {
   run "$BIN/ccm-doctor" --quick
-  check "$(jq -rs 'map(.area) | unique | join(",")' <<<"$OUT")" "Configuration,Project setup"
+  check "$(jq -rs 'map(.area) | unique | join(",")' <<<"$OUT")" "Configuration,Extensions,Project setup"
 }
 
 doctor_plugin_files_and_skills() {
@@ -4135,10 +4068,10 @@ extreview_prompt_shape_and_conventions() {
   grep -qx "Use tabs." "$T/codex.stdin"
 }
 
-# ---- run record and handshake templates (RV-1) --------------------------------
+# ---- run record and handshake templates ---------------------------------------
 
-# Reeve's RunRecordSchema reads version 2 only with repo, pr, and head_sha
-# present (pr and head_sha nullable), so both run record templates carry them.
+# An external merge gate reads a version 2 record only with repo, pr, and
+# head_sha present (pr and head_sha nullable), so both run record templates carry them.
 skills_run_record_templates_v2() {
   local f line missing=
   for f in skills/auto-ticket/SKILL.md skills/auto-ticket/autonomous-contract.md; do
@@ -4160,14 +4093,14 @@ skills_review_handshake_has_head() {
   check "${missing# }" ""
 }
 
-# ---- re-review after a late push (RV-60) -------------------------------------
+# ---- re-review after a late push ---------------------------------------------
 
 # section FILE START END: the lines from the first line matching START up to
 # the next line matching END.
 section() { sed -n "/$2/,/$3/p" "$1"; }
 
 # A Step 4 push (pr-feedback in 4a, validate fixes in 4b) moves the PR head
-# past the head the last clean review read. Reeve parks a report whose head is
+# past the head the last clean review read. A merge gate parks a report whose head is
 # not the PR head, so auto-ticket re-reviews the pushed head before finishing,
 # within the existing loop limits, and parks rather than finish on a stale
 # review.
@@ -4196,7 +4129,7 @@ skills_auto_ticket_rereviews_after_late_push() {
   check "${missing# }" ""
 }
 
-# RV-178: work-ticket, pr-feedback, and finish-ticket, run on their own, review
+# work-ticket, pr-feedback, and finish-ticket, run on their own, review
 # the PR head again after a push that followed the review and confirm the
 # report's head: is the PR head before they finish or hand off. The rule is in
 # work-ticket/review-head.md; orchestrated runs leave it to auto-ticket 4e/4f.
@@ -4239,7 +4172,7 @@ skills_standalone_review_covers_pr_head() {
 }
 
 # A version 1 fallback record says why it fell back, in a fallback_reason key
-# (Reeve's RunRecordV1 is not strict, so the extra key parses), and the run's
+# (a version 1 record reader that is not strict parses the extra key), and the run's
 # final message says so too.
 skills_run_record_v1_fallback_reason() {
   local f missing=
@@ -4279,7 +4212,7 @@ skills_use_plugin_root_bin() {
 }
 
 # Skills and agents call every bin/ccm-* script by its ${CLAUDE_PLUGIN_ROOT}/bin
-# path: in a Cyrus session the bare name is not on PATH and exits 127 (RV-82).
+# path: in a Cyrus session the bare name is not on PATH and exits 127.
 # A bare name may still be named in prose and as the fallback, but never as a
 # command: a command line, or a backticked span, that starts with it and
 # carries arguments.
@@ -4391,26 +4324,15 @@ skills_auto_visual_wired() {
   check "${missing# }" ""
 }
 
-# A parent spec ticket's parked record carries no openspec key, which Reeve's
-# schema would reject along with the whole record (RV-82).
-# shellcheck disable=SC2016 # literal backticks in the markdown and descriptions
-skills_parent_record_has_no_openspec_key() {
-  local f missing=
-  for f in skills/auto-ticket/SKILL.md skills/auto-ticket/autonomous-contract.md; do
-    awk '$0 == "<!-- ccmagic:spec-only -->" { b = 1 } $0 == "<!-- /ccmagic:spec-only -->" { b = 0 } b' "$ROOT/$f" |
-      grep -E 'parent.*(no `openspec` key|leave the key out)' | qgrep -F 'drops a whole record' || missing+=" $f"
-  done
-  check "${missing# }" ""
-}
-
 # docs/cyrus-deployment.md lists the bare-name rules a harness without plain
 # Bash must grant; tests/relay-smoke.sh --narrow-bash grants every bin/ccm-*.
+# The scripts only the standalone skills run (spec-baseline, propose,
+# spec-polish) need no rule there.
 skills_harness_rules_list_every_script() {
   local script name missing=
   for script in "$BIN"/ccm-*; do
     name=$(basename "$script")
-    [ "$name" = ccm-lib.sh ] && continue
-    [[ " ${STANDALONE_SCRIPTS_SINCE_BASELINE[*]} " == *" $name "* ]] && continue
+    case $name in ccm-lib.sh|ccm-baseline-check|ccm-openspec-check) continue ;; esac
     grep -qF "\"Bash($name *)\"" "$ROOT/docs/cyrus-deployment.md" || missing+=" $name"
   done
   check "${missing# }" ""
@@ -4438,891 +4360,17 @@ skills_grant_called_scripts() {
   check "${missing# }" ""
 }
 
-# ---- Reeve spec tickets: block detection (RV-75) ------------------------------
+# ---- ccm-finish-guard ------------------------------------------------------
 
-SPEC_SHA=0123456789abcdef0123456789abcdef01234567
-
-# spec_desc SECTION [TASKS]: a description as Reeve renders a spec ticket.
-spec_desc() {
-  printf '%s\n' '<!-- reeve:spec v1 -->' '' 'repo: acme/app' 'change: add-export' "section: $1"
-  [ -z "${2:-}" ] || printf 'tasks: %s\n' "$2"
-  printf '%s\n' "source: $SPEC_SHA" '' "## add-export, section $1" '' 'Body text.' '' '<!-- /reeve:spec -->'
-}
-spec_block() { OUT=$(printf '%s' "$1" | "$BIN/ccm-spec-block" 2>"$T/stderr") && RC=0 || RC=$?; }
-
-spec_block_well_formed_section() {
-  spec_block "$(printf 'Some intro.\n\n'; spec_desc 2 '2.1, 2.2')"
-  check "$(jq -c .spec <<<"$OUT"),$RC" '{"repo":"acme/app","change":"add-export","section":2,"tasks":["2.1","2.2"],"source":"'$SPEC_SHA'"},0'
-}
-
-spec_block_archive_and_parent() {
-  spec_block "$(spec_desc archive)"
-  check "$(jq -c '[.spec.section, .spec.tasks]' <<<"$OUT")" '["archive",[]]'
-  spec_block "$(spec_desc parent)"
-  check "$(jq -c '.spec.section' <<<"$OUT")" '"parent"'
-}
-
-# Linear stores the description with markdown escapes and CRLF-safe text.
-spec_block_linear_escapes() {
-  spec_block "$(spec_desc 1 '1.1' | sed 's|repo: acme/app|repo: acme/my\\_app|' | sed 's/$/\r/')"
-  check "$(jq -r .spec.repo <<<"$OUT")" "acme/my_app"
-}
-
-spec_block_prose_mention_is_ordinary() {
-  spec_block $'This ticket changes how Reeve reads the `reeve:spec` block.\n\nNo block here.'
-  check "$(jq -c .spec <<<"$OUT"),$RC" "null,0"
-  spec_block $'Plain ticket.'
-  check "$(jq -c .spec <<<"$OUT")" "null"
-}
-
-spec_block_malformed_is_ordinary() {
-  local d reason
-  d=$(spec_desc 2 '2.1')
-  for bad in \
-    "$(sed '/\/reeve:spec/d' <<<"$d")" \
-    "$(sed '/^source:/d' <<<"$d")" \
-    "$(sed '/^tasks:/d' <<<"$d")" \
-    "${d/section: 2/section: two}" \
-    "${d/change: add-export/change: Add_Export}" \
-    "${d/repo: acme\/app/repo: acme}" \
-    "${d/repo: acme\/app/repo: linear.app\/x}" \
-    "${d/section: 2/$'section: 2\nsection: 3'}" \
-    "${d/source:/$'owner: me\nsource:'}" \
-    "${d/<!-- reeve:spec v1 -->/Intro <!-- reeve:spec v1 -->}" \
-    "$(printf '%s\n\nAnd reeve:spec again.' "$d")" \
-    "$(printf '~~~\n%s\n~~~\n' "$d")" \
-    "$(printf '%s\n%s\n%s\n' "\`\`\`" "$d" "\`\`\`")" \
-    "$(spec_desc archive | awk '/^source:/ { print "tasks: 1.1" } { print }')"; do
-    spec_block "$bad"
-    [ "$(jq -c .spec <<<"$OUT")" = null ] || { echo "    detected: $bad"; return 1; }
-    reason=$(jq -r .reason <<<"$OUT")
-    [ -n "$reason" ] && [ "$reason" != null ]
-  done
-}
-
-spec_block_usage_error() {
-  OUT=$("$BIN/ccm-spec-block" extra </dev/null 2>/dev/null) && RC=0 || RC=$?
-  check "$RC" 4
-}
-
-# ---- Reeve spec tickets: ccm-openspec-scope (RV-75) ----------------------------
-
-g() { git -c user.email=t@t -c user.name=t "$@"; }
-scope() { run "$BIN/ccm-openspec-scope" "$@"; }
-rule() { jq -r '.rule // "pass"' <<<"$OUT"; }
-
-# seed_spec [CHECKED]: main holds change add-export with two sections of two
-# tasks (all checked with CHECKED=all), a delta for capability export, and a
-# main spec for capability version; the test continues on branch work.
-seed_spec() {
-  local box=' '
-  [ "${1:-}" = all ] && box=x
-  mkdir -p openspec/changes/add-export/specs/export openspec/specs/version openspec/specs/export src
-  printf '%s\n' '## 1. Build the helper' '' "- [$box] 1.1 Add the helper" "- [$box] 1.2 Test the helper" '' \
-    '## 2. Wire it up' '' "- [$box] 2.1 Call the helper" "- [$box] 2.2 Document it" >openspec/changes/add-export/tasks.md
-  printf '## Why\n\nExports.\n' >openspec/changes/add-export/proposal.md
-  printf 'schema: spec-driven\n' >openspec/changes/add-export/.openspec.yaml
-  printf '## ADDED Requirements\n\n### Requirement: Export\n' >openspec/changes/add-export/specs/export/spec.md
-  printf '# version\n' >openspec/specs/version/spec.md
-  printf '# export\n' >openspec/specs/export/spec.md
-  printf 'schema: spec-driven\n' >openspec/config.yaml
-  echo app >src/app.txt
-  g add -A && g commit -qm seed && g checkout -qb work
-}
-tick() { sed -i.bak "s/^- \[ \] $1 /- [${2:-x}] $1 /" openspec/changes/add-export/tasks.md && command rm -f openspec/changes/add-export/tasks.md.bak; }
-commit() { g add -A && g commit -qm "${1:-work}"; }
-
-scope_section_passes_with_x_and_X() {
-  seed_spec
-  echo more >>src/app.txt
-  tick 2.1 x; tick 2.2 X; commit
-  scope add-export 2 main
-  check "$(rule),$RC,$(jq -c .tasks_done <<<"$OUT")" 'pass,0,["2.1","2.2"]'
-  check "$(jq -r '.base == (.merge_base)' <<<"$OUT")" true
-}
-
-scope_section_outside_paths_fail() {
-  seed_spec
-  local p
-  for p in openspec/changes/add-export/proposal.md openspec/changes/add-export/.openspec.yaml \
-    openspec/changes/add-export/specs/export/spec.md openspec/changes/other/tasks.md \
-    openspec/specs/version/spec.md openspec/config.yaml openspec/changes/archive/x/tasks.md \
-    openspec/changes/add-export/design.md; do
-    g checkout -q work && g reset -q --hard main
-    mkdir -p "$(dirname "$p")" && echo edit >>"$p"
-    tick 2.1; tick 2.2; commit
-    scope add-export 2 main
-    check "$(rule),$RC,$(jqval .file)" "outside-section,1,$p"
-  done
-}
-
-scope_section_rename_out_of_folder_fails() {
-  seed_spec
-  tick 2.1; tick 2.2
-  g mv openspec/changes/add-export/proposal.md docs-proposal.md
-  commit
-  scope add-export 2 main
-  check "$(rule),$(jqval .file)" "outside-section,openspec/changes/add-export/proposal.md"
-}
-
-scope_section_other_box_and_text_fail() {
-  seed_spec
-  tick 2.1; tick 2.2; tick 1.1; commit
-  scope add-export 2 main
-  check "$(rule),$(jqval .line),$(jqval .task_id)" "tasks-text,3,1.1"
-  g reset -q --hard main
-  tick 2.1; tick 2.2
-  sed -i.bak 's/Call the helper/Call the helper twice/' openspec/changes/add-export/tasks.md && command rm -f openspec/changes/add-export/tasks.md.bak
-  commit
-  scope add-export 2 main
-  check "$(rule),$(jqval .task_id)" "tasks-text,2.1"
-}
-
-scope_section_line_endings_count() {
-  seed_spec
-  tick 2.1; tick 2.2
-  sed -i.bak 's/$/\r/' openspec/changes/add-export/tasks.md && command rm -f openspec/changes/add-export/tasks.md.bak
-  commit
-  scope add-export 2 main
-  check "$(rule),$(jqval .line)" "tasks-text,1"
-  g reset -q --hard main
-  tick 2.1; tick 2.2
-  printf '%s' "$(command cat openspec/changes/add-export/tasks.md)" >|openspec/changes/add-export/tasks.md
-  commit
-  scope add-export 2 main
-  check "$(rule)" "tasks-text"
-}
-
-scope_section_unchecked_task_fails() {
-  seed_spec
-  tick 2.1; commit
-  scope add-export 2 main
-  check "$(rule),$(jqval .task_id),$(jq -c .unchecked <<<"$OUT"),$(jq -c .tasks_done <<<"$OUT")" 'tasks-unchecked,2.2,["2.2"],["2.1"]'
-}
-
-scope_section_missing_at_base_fails() {
-  seed_spec
-  tick 2.1; tick 2.2; commit
-  g checkout -q main
-  printf '%s\n' '## 1. Build the helper' '' '- [ ] 1.1 Add the helper' >openspec/changes/add-export/tasks.md
-  commit "drop section 2"
-  g checkout -q work
-  scope add-export 2 main
-  check "$(rule)" "section-missing"
-}
-
-# The base tip is what is judged: a task text edited on main mid-run fails.
-scope_section_base_changed_mid_run_fails() {
-  seed_spec
-  tick 2.1; tick 2.2; commit
-  g checkout -q main
-  sed -i.bak 's/Add the helper/Add the helper fast/' openspec/changes/add-export/tasks.md && command rm -f openspec/changes/add-export/tasks.md.bak
-  commit "edit 1.1"
-  g checkout -q work
-  scope add-export 2 main
-  check "$(rule),$(jqval .line)" "tasks-text,3"
-}
-
-scope_section_unreadable_names_the_side() {
-  seed_spec
-  tick 2.1; tick 2.2
-  printf '%s\n' '- [x] 9.9 stray task' >>openspec/changes/add-export/tasks.md
-  commit
-  scope add-export 2 main
-  check "$(rule)" "tasks-unreadable"
-  [[ $(jqval .detail) == *"on the branch does not parse (task-prefix)"* ]]
-  g reset -q --hard main
-  g rm -q openspec/changes/add-export/tasks.md && commit
-  scope add-export 2 main
-  [[ $(rule),$(jqval .detail) == "tasks-unreadable,"*"missing on the branch"* ]]
-  g checkout -q main
-  printf '%s\n' '## 1. Build the helper' '' '1. [ ] 1.1 ordered' >openspec/changes/add-export/tasks.md
-  commit "break tasks on main"
-  g checkout -q work && g reset -q --hard HEAD~1
-  scope add-export 2 main
-  [[ $(rule),$(jqval .detail) == "tasks-unreadable,"*"on the base branch (main) does not parse (task-marker)"* ]]
-}
-
-# The work step checks before it commits: --worktree judges the uncommitted
-# changes and new files too; the default judges HEAD alone.
-scope_worktree_includes_uncommitted_changes() {
-  seed_spec
-  tick 2.1; tick 2.2
-  echo new >src/new.txt
-  scope --worktree add-export 2 main
-  check "$(rule)" "pass"
-  scope add-export 2 main
-  check "$(rule)" "tasks-unchecked"
-  mkdir -p openspec/changes/other && echo x >openspec/changes/other/tasks.md
-  scope --worktree add-export 2 main
-  check "$(rule),$(jqval .file)" "outside-section,openspec/changes/other/tasks.md"
-  check "$(git status --porcelain | wc -l | tr -d ' ')" 3
-}
-
-# A sandboxed session sees dotfiles masked by /dev/null mounts, which git lists
-# as untracked non-regular files; --worktree skips anything that is not a
-# regular file or a symlink (a FIFO stands in for the device here).
-scope_worktree_skips_special_files() {
-  seed_spec
-  tick 2.1; tick 2.2
-  mkfifo .bash_profile openspec/changes/add-export/pipe
-  scope --worktree add-export 2 main
-  check "$(rule),$RC" "pass,0"
-  # A tracked dotfile under the mount keeps its committed content.
-  command rm -f .bash_profile && echo cfg >.gitconfig && g add .gitconfig && g commit -qm cfg
-  command rm -f .gitconfig && mkfifo .gitconfig
-  scope --worktree add-export 2 main
-  check "$(rule),$RC" "pass,0"
-  command rm -f .gitconfig
-  g reset -q --hard main && command rm -f openspec/changes/add-export/pipe
-  g checkout -q main
-  tick 1.1; tick 1.2; tick 2.1; tick 2.2; commit "all done"
-  g checkout -q -B work
-  mkdir -p openspec/changes/archive
-  command mv openspec/changes/add-export openspec/changes/archive/2026-09-30-add-export
-  echo '### Requirement: Export' >>openspec/specs/export/spec.md
-  mkfifo .bash_profile openspec/changes/archive/pipe
-  scope --worktree add-export archive main
-  check "$(rule),$RC" "pass,0"
-}
-
-# Untracked files outside openspec/ (Cyrus's .claude/settings.local.json, a
-# review stats file) are never committed, so --worktree leaves them out; a
-# tracked change outside openspec/ still counts, and so does a staged new file.
-scope_worktree_archive_ignores_untracked_outside_openspec() {
-  seed_spec all
-  mkdir -p openspec/changes/archive .claude context
-  command mv openspec/changes/add-export openspec/changes/archive/2026-09-30-add-export
-  echo '### Requirement: Export' >>openspec/specs/export/spec.md
-  echo '{}' >.claude/settings.local.json
-  echo '{}' >"context/review stats.json"
-  scope --worktree add-export archive main
-  check "$(rule),$RC" "pass,0"
-  echo code >>src/app.txt
-  scope --worktree add-export archive main
-  check "$(rule),$(jqval .file)" "outside-archive,src/app.txt"
-  g checkout -q -- src/app.txt
-  echo staged >src/staged.txt && g add src/staged.txt
-  scope --worktree add-export archive main
-  check "$(rule),$(jqval .file)" "outside-archive,src/staged.txt"
-}
-
-# Untracked files under openspec/ are still judged (a space in the name too),
-# and tracked modifications and deletions are still included.
-scope_worktree_judges_openspec_and_tracked_changes() {
-  seed_spec
-  tick 2.1; tick 2.2
-  printf 'x\n' >"openspec/changes/add-export/stray name.md"
-  scope --worktree add-export 2 main
-  check "$(rule),$(jqval .file)" "outside-section,openspec/changes/add-export/stray name.md"
-  command rm -f "openspec/changes/add-export/stray name.md"
-  ln -s proposal.md openspec/changes/add-export/link.md
-  scope --worktree add-export 2 main
-  check "$(rule),$(jqval .file)" "outside-section,openspec/changes/add-export/link.md"
-  command rm -f openspec/changes/add-export/link.md
-  echo edit >>openspec/changes/add-export/proposal.md
-  scope --worktree add-export 2 main
-  check "$(rule),$(jqval .file)" "outside-section,openspec/changes/add-export/proposal.md"
-  g checkout -q -- openspec/changes/add-export/proposal.md
-  command rm -f openspec/specs/version/spec.md
-  scope --worktree add-export 2 main
-  check "$(rule),$(jqval .file)" "outside-section,openspec/specs/version/spec.md"
-  g checkout -q -- openspec/specs/version/spec.md
-  scope --worktree add-export 2 main
-  check "$(rule)" "pass"
-}
-
-# archive_as FOLDER [CHANGE]: what openspec archive does, committed.
-archive_as() {
-  local c=${2:-add-export}
-  mkdir -p openspec/changes/archive
-  g mv "openspec/changes/$c" "openspec/changes/archive/$1"
-  echo '### Requirement: Export' >>openspec/specs/export/spec.md
-  commit archive
-}
-
-scope_archive_passes_with_any_date() {
-  local f
-  for f in 2026-09-30-add-export 1999-01-01-add-export; do
-    setup_fresh
-    seed_spec all
-    archive_as "$f"
-    scope add-export archive main
-    check "$(rule),$RC,$(jq -c .tasks_done <<<"$OUT")" "pass,0,[]"
-  done
-}
-setup_fresh() { cd "$T" && command rm -rf repo && mkdir repo && cd repo && git init -q -b main && g commit -q --allow-empty -m init; }
-
-# A change whose name carries its own date is archived under that name, and a
-# longer name that ends in the change name is not its archive.
-scope_archive_folder_name_rules() {
-  seed_spec all
-  g checkout -q main
-  g mv openspec/changes/add-export openspec/changes/2026-09-28-add-export && commit rename
-  g checkout -q -B work
-  archive_as 2026-09-28-add-export 2026-09-28-add-export
-  scope 2026-09-28-add-export archive main
-  check "$(rule)" "pass"
-  setup_fresh
-  seed_spec all
-  archive_as 2026-09-30-big-add-export
-  scope add-export archive main
-  check "$(rule)" "not-moved"
-  setup_fresh
-  seed_spec all
-  archive_as add-export
-  scope add-export archive main
-  check "$(rule)" "not-moved"
-}
-
-scope_archive_not_moved_cases() {
-  seed_spec all
-  mkdir -p openspec/changes/archive/2026-09-30-add-export
-  command cp -R openspec/changes/add-export/. openspec/changes/archive/2026-09-30-add-export/
-  echo '### Requirement: Export' >>openspec/specs/export/spec.md
-  commit copy
-  scope add-export archive main
-  check "$(rule)" "not-moved"
-  g reset -q --hard main
-  archive_as 2026-09-30-add-export
-  mkdir -p openspec/changes/archive/2026-09-29-add-export && echo x >openspec/changes/archive/2026-09-29-add-export/tasks.md
-  commit second
-  scope add-export archive main
-  check "$(rule)" "not-moved"
-}
-
-scope_archive_folder_content_fails() {
-  seed_spec all
-  archive_as 2026-09-30-add-export
-  echo changed >>openspec/changes/archive/2026-09-30-add-export/proposal.md
-  commit edit
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "folder-content,openspec/changes/archive/2026-09-30-add-export/proposal.md"
-  g reset -q --hard HEAD~1
-  echo extra >openspec/changes/archive/2026-09-30-add-export/notes.md && commit extra
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "folder-content,openspec/changes/archive/2026-09-30-add-export/notes.md"
-  g reset -q --hard HEAD~1
-  g rm -q openspec/changes/archive/2026-09-30-add-export/proposal.md && commit drop
-  scope add-export archive main
-  check "$(rule)" "folder-content"
-}
-
-scope_archive_unchecked_task_fails() {
-  seed_spec
-  g checkout -q main
-  tick 1.1; tick 1.2; tick 2.1; commit "three done"
-  g checkout -q -B work
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(rule),$(jqval .task_id)" "tasks-unchecked,2.2"
-}
-
-# A requirements approval's archive ticket (RV-136): every task stays
-# unchecked, so --approval leaves out tasks-unchecked and keeps every other
-# archive rule; a ticked box fails folder-content.
-scope_archive_approval_skips_unchecked() {
-  seed_spec
-  archive_as 2026-09-30-add-export
-  scope --approval add-export archive main
-  check "$(rule),$RC,$(jqval .approval),$(jqval .folder),$(jq -c .unchecked <<<"$OUT")" \
-    'pass,0,true,openspec/changes/archive/2026-09-30-add-export,["1.1","1.2","2.1","2.2"]'
-  scope add-export archive main
-  check "$(rule),$(jq -c 'has("approval")' <<<"$OUT")" "tasks-unchecked,false"
-  sed -i.bak 's/^- \[ \] 1.1 /- [x] 1.1 /' openspec/changes/archive/2026-09-30-add-export/tasks.md
-  command rm -f openspec/changes/archive/2026-09-30-add-export/tasks.md.bak
-  scope --worktree --approval add-export archive main
-  check "$(rule),$(jqval .file)" "folder-content,openspec/changes/archive/2026-09-30-add-export/tasks.md"
-  g checkout -q -- openspec
-  echo code >>src/app.txt
-  scope --worktree --approval add-export archive main
-  check "$(rule),$(jqval .file)" "outside-archive,src/app.txt"
-  g checkout -q -- src/app.txt
-  # Before the folder is found, folder is null.
-  g reset -q --hard main
-  scope --approval add-export archive main
-  check "$(rule),$(jqval .folder)" "not-moved,null"
-  # --approval is only for the archive scope check.
-  scope --approval add-export 1 main
-  check "$RC" "4"
-  scope --precheck --approval --repo acme/app add-export archive
-  check "$RC" "4"
-}
-
-scope_archive_outside_paths_fail() {
-  seed_spec all
-  echo code >>src/app.txt
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "outside-archive,src/app.txt"
-  g reset -q --hard main
-  echo edit >>openspec/specs/version/spec.md
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "outside-archive,openspec/specs/version/spec.md"
-}
-
-scope_archive_spec_flags() {
-  seed_spec all
-  g mv openspec/changes/add-export openspec/changes/archive-tmp && mkdir -p openspec/changes/archive &&
-    g mv openspec/changes/archive-tmp openspec/changes/archive/2026-09-30-add-export && commit "no spec change"
-  scope add-export archive main
-  check "$(rule)" "specs-unchanged"
-  setup_fresh
-  seed_spec all
-  g checkout -q main && printf 'schema: spec-driven\nskip_specs: true\n' >openspec/changes/add-export/.openspec.yaml && commit skip && g checkout -q -B work
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(rule)" "specs-changed"
-  g reset -q --hard main
-  mkdir -p openspec/changes/archive && g mv openspec/changes/add-export openspec/changes/archive/2026-09-30-add-export && commit
-  scope add-export archive main
-  check "$(rule)" "pass"
-}
-
-scope_archive_spec_deletion_needs_retire() {
-  seed_spec all
-  g checkout -q main && mkdir -p openspec/changes/add-export/specs/import openspec/specs/import
-  echo '## REMOVED Requirements' >openspec/changes/add-export/specs/import/spec.md && echo '# import' >openspec/specs/import/spec.md
-  commit import && g checkout -q -B work
-  g rm -q openspec/specs/import/spec.md
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "spec-deleted,openspec/specs/import/spec.md"
-  setup_fresh
-  seed_spec all
-  g checkout -q main && printf 'schema: spec-driven\nretire_capabilities: true\n' >openspec/changes/add-export/.openspec.yaml && commit retire && g checkout -q -B work
-  mkdir -p openspec/changes/archive
-  g mv openspec/changes/add-export openspec/changes/archive/2026-09-30-add-export
-  g rm -q openspec/specs/export/spec.md && commit retire
-  scope add-export archive main
-  check "$(rule)" "pass"
-}
-
-# Git C-quotes a path holding a double quote, a backslash, or a control
-# character in its plain diff output, and the quoted form starts with a quote,
-# not openspec/, so the rules must read the raw path. A tab or a newline cannot
-# be written into the tab-separated list, so it is unreadable (exit 3).
-scope_section_quoted_paths_fail() {
-  seed_spec
-  local p d=openspec/changes/add-export
-  for p in "$d/x\"y" "$d/x\\y" "$d/x"$'\001'"y" "openspec/a\"b/tasks.md"; do
-    g checkout -q work && g reset -q --hard main
-    mkdir -p "$(dirname "$p")" && echo edit >"$p"
-    tick 2.1; tick 2.2; commit
-    scope add-export 2 main
-    check "$(rule),$RC" "outside-section,1"
-    check "$(jqval .file)" "$p"
-  done
-  for p in "$d/x"$'\n'"y" "$d/x"$'\t'"y" "src/a"$'\n'"openspec/b"; do
-    g checkout -q work && g reset -q --hard main
-    mkdir -p "$(dirname "$p")" && echo edit >"$p"
-    tick 2.1; tick 2.2; commit
-    scope add-export 2 main
-    check "$(jqval .pass),$RC" "false,3"
-    [[ $(jqval .detail) == *"holds a tab or a newline"* ]]
-  done
-}
-
-scope_archive_quoted_paths_fail() {
-  seed_spec all
-  echo edit >"openspec/specs/export/a\"b"
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(rule),$RC,$(jqval .file)" "outside-archive,1,openspec/specs/export/a\"b"
-  g reset -q --hard main
-  echo edit >"openspec/specs/export/a"$'\t'"b"
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(jqval .pass),$RC" "false,3"
-}
-
-# The tree listings are read NUL-separated too: a change folder holding a file
-# or a capability whose name git C-quotes (a double quote, a backslash, a
-# control character) archives cleanly, and the archive rules still catch a
-# wrong copy of it. A tab or a newline in a listed name is unreadable (exit 3).
-# seed_quoted [YAML]: main holds add-export with such names (and YAML as its
-# .openspec.yaml), archived on branch work with capability a\b's spec written.
-seed_quoted() {
-  local d=openspec/changes/add-export
-  seed_spec all
-  g checkout -q main
-  [ -z "${1:-}" ] || printf '%s\n' "$1" >|"$d/.openspec.yaml"
-  echo quote >"$d/q\"uote.md"
-  echo ctl >"$d/c"$'\001'"tl.md"
-  mkdir -p "$d/specs/a\\b" "openspec/specs/a\\b" "$d/specs/s p"
-  echo '## ADDED Requirements' >"$d/specs/a\\b/spec.md"
-  echo '# backslash' >"openspec/specs/a\\b/spec.md"
-  echo '## ADDED Requirements' >"$d/specs/s p/spec.md"
-  commit quoted && g checkout -q -B work
-  mkdir -p openspec/changes/archive
-  g mv "$d" openspec/changes/archive/2026-09-30-add-export
-  echo '### Requirement: B' >>"openspec/specs/a\\b/spec.md"
-  commit archive
-}
-
-scope_archive_quoted_names_in_change_folder() {
-  local a=openspec/changes/archive/2026-09-30-add-export
-  seed_quoted
-  scope add-export archive main
-  check "$(rule),$RC" "pass,0"
-  # A capability the change does not name may not be written, even when it is
-  # a word of a name holding a space.
-  mkdir -p openspec/specs/s && echo '# s' >openspec/specs/s/spec.md && commit stray
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "outside-archive,openspec/specs/s/spec.md"
-  g reset -q --hard HEAD~1
-  echo changed >>"$a/q\"uote.md" && commit edit
-  scope add-export archive main
-  check "$(rule),$RC,$(jqval .file)" "folder-content,1,$a/q\"uote.md"
-  g reset -q --hard HEAD~1
-  echo extra >"$a/n\"ew.md" && commit extra
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "folder-content,$a/n\"ew.md"
-  g reset -q --hard HEAD~1
-  # Capability a\b is retired like any other: refused without
-  # retire_capabilities, accepted with it.
-  g rm -q "openspec/specs/a\\b/spec.md" && echo more >>openspec/specs/export/spec.md && commit retire
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "spec-deleted,openspec/specs/a\\b/spec.md"
-  setup_fresh
-  seed_quoted $'schema: spec-driven\nretire_capabilities: true'
-  g rm -q "openspec/specs/a\\b/spec.md" && echo more >>openspec/specs/export/spec.md && commit retire
-  scope add-export archive main
-  check "$(rule),$RC" "pass,0"
-}
-
-# A tab in a change folder file is caught by the diff read before the tree
-# listings run (the archive move lists it); a newline in an archive folder
-# already on the base reaches only the folder listing.
-scope_archive_tab_or_newline_in_listing_unreadable() {
-  seed_spec all
-  g checkout -q main
-  echo tab >"openspec/changes/add-export/t"$'\t'"ab.md" && commit tab && g checkout -q -B work
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(jqval .pass),$RC" "false,3"
-  [[ $(jqval .detail) == *"holds a tab or a newline"* ]]
-  setup_fresh
-  seed_spec all
-  archive_as 2026-09-30-add-export
-  # Committed on main, so the diff from the merge base does not list it and
-  # only the archive folder listing reads the name.
-  g checkout -q main
-  mkdir -p "openspec/changes/archive/x"$'\n'"y" && echo x >"openspec/changes/archive/x"$'\n'"y/tasks.md" && commit nl
-  g checkout -q work && g merge -q --no-edit main
-  scope add-export archive main
-  check "$(jqval .pass),$RC" "false,3"
-  [[ $(jqval .detail) == *"holds a tab or a newline"* ]]
-}
-
-# Reading the diff with -z changes nothing for ordinary paths: the JSON is
-# byte for byte what v3.16.0 printed on the same branch.
-SCOPE_BASELINE=f2e68eed489d1956df31473691a5721b053ab60e
-scope_json_matches_v3_16_0() {
-  git -C "$ROOT" rev-parse -q --verify "$SCOPE_BASELINE^{commit}" >/dev/null || { echo "    baseline $SCOPE_BASELINE is not in this clone (CI needs fetch-depth: 0)"; return 1; }
-  mkdir -p "$T/old"
-  git -C "$ROOT" show "$SCOPE_BASELINE:bin/ccm-openspec-scope" >"$T/old/ccm-openspec-scope"
-  git -C "$ROOT" show "$SCOPE_BASELINE:bin/ccm-lib.sh" >"$T/old/ccm-lib.sh"
-  chmod +x "$T/old/ccm-openspec-scope"
-  same_as_old() {
-    local new
-    scope "$@"; new="$OUT,$RC"
-    run "$T/old/ccm-openspec-scope" "$@"
-    check "$new" "$OUT,$RC"
-  }
-  seed_spec
-  echo more >>src/app.txt && g mv src/app.txt src/moved.txt
-  tick 2.1; tick 2.2; commit
-  same_as_old add-export 2 main
-  same_as_old add-export 1 main
-  echo edit >>openspec/changes/add-export/proposal.md && commit
-  same_as_old add-export 2 main
-  setup_fresh
-  seed_spec all
-  archive_as 2026-09-30-add-export
-  same_as_old add-export archive main
-  echo code >>src/app.txt && commit
-  same_as_old add-export archive main
-}
-
-scope_precheck_section_and_archive() {
-  seed_spec
-  scope --precheck --repo ACME/App add-export 2
-  check "$(rule),$RC,$(jq -c '[.tasks, .unchecked]' <<<"$OUT")" 'pass,0,[["2.1","2.2"],["2.1","2.2"]]'
-  scope --precheck --repo acme/app add-export archive
-  check "$(rule),$(jq -c .unchecked <<<"$OUT")" 'pass,["1.1","1.2","2.1","2.2"]'
-  scope --precheck --repo acme/app add-export 9
-  check "$(rule),$RC" "section-missing,1"
-  scope --precheck --repo acme/app add-export parent
-  check "$(rule)" "section-parent"
-  [[ $(jqval .detail) == *"carries no work"* ]]
-  scope --precheck --repo acme/other add-export 2
-  check "$(rule)" "repo-mismatch"
-  scope --precheck --repo acme/app nope 1
-  check "$(rule)" "tasks-missing"
-}
-
-scope_precheck_archive_exists_by_name_rule() {
-  seed_spec
-  mkdir -p openspec/changes/archive/2026-01-01-big-add-export openspec/changes/archive/add-export
-  scope --precheck --repo acme/app add-export archive
-  check "$(rule)" "pass"
-  mkdir -p openspec/changes/archive/2026-01-01-add-export
-  scope --precheck --repo acme/app add-export archive
-  check "$(rule),$(jqval .file)" "archive-exists,openspec/changes/archive/2026-01-01-add-export"
-}
-
-# A tasks.md with no numbered section heading is rejected with an empty line
-# field; the rejection still reaches the JSON as tasks-unreadable (exit 1) with
-# a null line, on every path that parses tasks.md.
-scope_no_section_heading_is_tasks_unreadable() {
-  seed_spec
-  local t=openspec/changes/add-export/tasks.md
-  printf '%s\n' '# Tasks' '' 'Nothing numbered here.' >|"$t"
-  scope --precheck --repo acme/app add-export 2
-  check "$(rule),$RC,$(jqval .line),$(jqval .file)" "tasks-unreadable,1,null,$t"
-  [[ $(jqval .detail) == *"does not parse (no-section): The file has no numbered section heading (## 1. Title)."* ]]
-  scope --precheck --repo acme/app add-export archive
-  check "$(rule),$RC,$(jqval .line)" "tasks-unreadable,1,null"
-  commit
-  scope add-export 2 main
-  check "$(rule),$RC,$(jqval .line)" "tasks-unreadable,1,null"
-  [[ $(jqval .detail) == *"on the branch does not parse (no-section): The file has no"* ]]
-  setup_fresh
-  seed_spec
-  g checkout -q main
-  printf '%s\n' '# Tasks' '' 'Nothing numbered here.' >|"$t" && commit "no sections"
-  g checkout -q -B work
-  scope add-export 2 main
-  check "$(rule),$RC,$(jqval .line)" "tasks-unreadable,1,null"
-  [[ $(jqval .detail) == *"on the base branch (main) does not parse (no-section)"* ]]
-  archive_as 2026-09-30-add-export
-  scope add-export archive main
-  check "$(rule),$RC,$(jqval .line),$(jqval .file)" "tasks-unreadable,1,null,openspec/changes/archive/2026-09-30-add-export/tasks.md"
-  [[ $(jqval .detail) == *"does not parse (no-section): The file has no"* ]]
-}
-
-scope_usage_and_unreadable() {
-  seed_spec
-  scope add-export 2
-  check "$RC" 4
-  scope add-export parent main
-  check "$RC" 4
-  scope Bad_Name 2 main
-  check "$RC" 4
-  scope --precheck add-export 2
-  check "$RC" 4
-  scope add-export 2 no-such-branch
-  check "$RC" 3
-}
-
-# The box holds one character as Reeve's JavaScript reads it: a multibyte
-# character such as a check mark is an unchecked box, a character outside the
-# Basic Multilingual Plane is not a box, and a no-break space is whitespace.
-scope_unicode_boxes_read_as_reeve_does() {
-  seed_spec
-  g checkout -q main
-  sed -i.bak 's/^- \[ \] 2.2 /- [✓] 2.2 /; s/^- \[ \] 1.2 /- [😀] 1.2 /; s/^- \[ \] 2.1 /-'$'\xc2\xa0''[ ] 2.1 /' openspec/changes/add-export/tasks.md
-  command rm -f openspec/changes/add-export/tasks.md.bak
-  commit unicode && g checkout -q -B work
-  scope --precheck --repo acme/app add-export 2
-  check "$(rule),$(jq -c '[.tasks, .unchecked]' <<<"$OUT")" 'pass,[["2.1","2.2"],["2.1","2.2"]]'
-  scope --precheck --repo acme/app add-export 1
-  check "$(jq -c .tasks <<<"$OUT")" '["1.1"]'
-  sed -i.bak 's/^- \[✓\] 2.2 /- [x] 2.2 /; s/^-'$'\xc2\xa0''\[ \] 2.1 /-'$'\xc2\xa0''[X] 2.1 /' openspec/changes/add-export/tasks.md
-  command rm -f openspec/changes/add-export/tasks.md.bak
-  commit
-  scope add-export 2 main
-  check "$(rule),$(jq -c .tasks_done <<<"$OUT")" 'pass,["2.1","2.2"]'
-}
-
-# Reeve rejects a section block whose tasks: line is empty, and one whose
-# closing delimiter comes right after the metadata with no blank line.
-spec_block_matches_reeve_edge_cases() {
-  local d
-  d=$(spec_desc 2 '2.1')
-  spec_block "${d/tasks: 2.1/tasks:}"
-  check "$(jq -c .spec <<<"$OUT"),$(jq -r .reason <<<"$OUT")" "null,a section block has no tasks line"
-  spec_block "$(printf '%s\n' '<!-- reeve:spec v1 -->' '' 'repo: acme/app' 'change: add-export' 'section: archive' "source: $SPEC_SHA" '<!-- /reeve:spec -->')"
-  check "$(jq -c .spec <<<"$OUT")" "null"
-  [[ $(jq -r .reason <<<"$OUT") == "unexpected metadata line"* ]]
-  spec_block "$(printf '%s\n' '<!-- reeve:spec v1 -->' '' '<!-- /reeve:spec -->')"
-  check "$(jq -c .spec <<<"$OUT")" "null"
-}
-
-# Fences are found on the line as written, before Linear's escapes are undone,
-# as Reeve's specDelimiterLines does since RV-77 (its refine-block tests): an
-# escaped backtick or tilde run, which Reeve writes for a fence line in a
-# rendered body, is never a fence and cannot hide the closing delimiter.
-# shellcheck disable=SC2016 # literal backticks in the markdown and descriptions
-spec_block_fences_on_the_raw_line_as_reeve() {
-  local d run text
-  d=$(spec_desc 2 '2.1')
-  for run in '\`\`\`' '\`\`\`ts' '\~\~\~' '\~~~'; do
-    spec_block "$(printf 'Note:\n\n%s\n\n%s' "$run" "$d")"
-    check "$(jq -c .spec.section <<<"$OUT"),$run" "2,$run"
-  done
-  # An odd number of escaped fence lines inside the body (a Why cut inside a
-  # code block): before RV-82 this read as no block.
-  text=$(spec_desc 2 '2.1' | awk '/^Body text\.$/ { print "\\`\\`\\`ts"; print "const x = 1"; next } { print }')
-  spec_block "$text"
-  check "$(jq -c .spec.tasks <<<"$OUT")" '["2.1"]'
-  # Escapes are still undone for the delimiter and the metadata.
-  spec_block "$(sed 's|<!-- /reeve:spec -->|<!-- /reeve:spec --\\>|; s|repo: acme/app|repo: acme/my\\_app|' <<<"$d")"
-  check "$(jq -r .spec.repo <<<"$OUT")" "acme/my_app"
-  # An unescaped fence still hides the block, and one inside the block hides
-  # its closing line.
-  spec_block "$(printf 'Note:\n\n```\n\n%s' "$d")"
-  check "$(jq -c .spec <<<"$OUT")" null
-  spec_block "$(awk '/^Body text\.$/ { print "```" } { print }' <<<"$d")"
-  check "$(jq -c .spec <<<"$OUT")" null
-  # A real block after a closed fence is read.
-  spec_block "$(printf '```\ncode\n```\n\n%s' "$d")"
-  check "$(jq -c .spec.section <<<"$OUT")" 2
-}
-
-# Reeve's quoted-copy cases (refine-block.test.ts, RV-77): each is prose, so
-# the ticket is ordinary; CRLF and trailing spaces on the delimiters are not.
-# shellcheck disable=SC2001,SC2016 # sed indents every line; literal backticks
-spec_block_quoted_copies_are_prose_as_reeve() {
-  local d text
-  d=$(spec_desc 2 '2.1')
-  for text in \
-    "$(printf 'Here is what a block looks like:\n\n'; sed 's/^./    &/' <<<"$d"; printf '\nThat is all.')" \
-    "$(printf 'Example:\n\n'; sed $'s/^./\t&/' <<<"$d")" \
-    "$(printf 'Example:\n\n~~~markdown\n%s\n~~~\n' "$d")" \
-    "$(printf 'Example:\n\n```\n%s\n' "$d")" \
-    "$(printf '   ```\n%s\n````\n' "$d")" \
-    "$(sed 's/^./ &/' <<<"$d")" \
-    "See <!-- reeve:spec v1 --> and <!-- /reeve:spec --> in the docs." \
-    "$(sed 's|<!-- reeve:spec v1 -->|<!--reeve:spec v1-->|; s|<!-- /reeve:spec -->|<!--  /reeve:spec  -->|' <<<"$d")"; do
-    spec_block "$text"
-    [ "$(jq -c .spec <<<"$OUT")" = null ] || { echo "    detected: $text"; return 1; }
-  done
-  spec_block "$(printf 'Above.\n\n%s\n\nBelow.' "$d" | sed $'s/$/\r/; s|<!-- reeve:spec v1 -->|&  |; s|<!-- /reeve:spec -->|&\t|')"
-  check "$(jq -c .spec.section <<<"$OUT")" 2
-}
-
-# A lone carriage return in tasks.md ends a line, as in Reeve's parseTasks,
-# and makes the gate's tasks-text rule fail any difference without naming a
-# task, since its line numbers and a split on LF no longer agree.
-scope_lone_cr_as_reeve_reads() {
-  seed_spec
-  g checkout -q main
-  printf '%s\n' '## 1. Build the helper' '' '- [ ] 1.1 Add the helper' '- [ ] 1.2 Test the helper' '' \
-    '## 2. Wire it up' '' $'- [ ] 2.1 Call the helper\r- [ ] 2.3 Hidden task' '- [ ] 2.2 Document it' >openspec/changes/add-export/tasks.md
-  commit "lone cr" && g checkout -q -B work
-  scope --precheck --repo acme/app add-export 2
-  check "$(rule),$(jq -c .tasks <<<"$OUT")" 'pass,["2.1","2.3","2.2"]'
-  sed -i.bak 's/^- \[ \] 2.1 /- [x] 2.1 /; s/\r- \[ \] 2.3 /\r- [x] 2.3 /; s/^- \[ \] 2.2 /- [x] 2.2 /' openspec/changes/add-export/tasks.md
-  command rm -f openspec/changes/add-export/tasks.md.bak
-  commit
-  scope add-export 2 main
-  check "$(rule),$(jqval .line),$(jqval .task_id)" "tasks-text,8,null"
-  # Without a lone carriage return the same ticks pass.
-  g checkout -q main
-  tr '\r' '\n' <openspec/changes/add-export/tasks.md >"$T/tasks" && command cp -f "$T/tasks" openspec/changes/add-export/tasks.md
-  commit "no lone cr" && g checkout -q -B work
-  tick 2.1; tick 2.3; tick 2.2; commit
-  scope add-export 2 main
-  check "$(rule),$(jq -c .tasks_done <<<"$OUT")" 'pass,["2.1","2.3","2.2"]'
-}
-
-# Submodules (gitlinks) are not files: the gate compares blobs only and takes
-# only trees as archive folders.
-scope_archive_ignores_submodules() {
-  local sha=0123456789abcdef0123456789abcdef01234567
-  seed_spec all
-  g checkout -q main
-  g update-index --add --cacheinfo "160000,$sha,openspec/changes/add-export/vendor"
-  g commit -qm submodule && g checkout -q -B work
-  g rm -rq --cached openspec/changes/add-export
-  mkdir -p openspec/changes/archive
-  command mv openspec/changes/add-export openspec/changes/archive/2026-09-30-add-export
-  echo '### Requirement: Export' >>openspec/specs/export/spec.md
-  commit archive
-  scope add-export archive main
-  check "$(rule),$RC" "pass,0"
-  # A gitlink beside the archive folder is no second folder; it is still a
-  # path outside the archive.
-  g update-index --add --cacheinfo "160000,$sha,openspec/changes/archive/2026-09-29-vendor"
-  g commit -qm "second submodule"
-  scope add-export archive main
-  check "$(rule),$(jqval .file)" "outside-archive,openspec/changes/archive/2026-09-29-vendor"
-}
-
-# .openspec.yaml: the plain form is read as the yaml package reads it, and a
-# file outside it is unreadable (exit 3), never guessed.
-scope_archive_spec_flags_plain_form() {
-  local y want
-  while IFS='|' read -r y want; do
-    setup_fresh
-    seed_spec all
-    g checkout -q main && printf '%b' "$y" >openspec/changes/add-export/.openspec.yaml && commit flags && g checkout -q -B work
-    archive_as 2026-09-30-add-export
-    scope add-export archive main
-    check "$(rule),$RC,$y" "$want,$y"
-  done <<'EOF'
-schema: spec-driven\nskip_specs: True # set\n|specs-changed,1
----\n# c\n\nskip_specs: TRUE\r\ncreated: 2026-09-29\n|specs-changed,1
-skip_specs: "true"\n|pass,0
-skip_specs: yes\n|pass,0
-skip_specs: false\n|pass,0
-{skip_specs: true}\n|pass,3
-skip_specs: true\nskip_specs: false\n|pass,3
-skip_specs: true\n---\nschema: x\n|pass,3
-  skip_specs: true\n|pass,3
-skip_specs:\ttrue\n|pass,3
-skip_specs: true#x\n|pass,3
-schema: [spec\n|pass,3
-EOF
-  [[ $(jqval .detail) == *"not in the plain form"* ]]
-}
-
-# A base .openspec.yaml over 64 KB is one Reeve's gate does not parse, so the
-# archive PR parks as unreadable; the check stops at exit 3 before it opens.
-scope_archive_meta_over_64kb_unreadable() {
-  local n want
-  for n in 65536 65537; do
-    setup_fresh
-    seed_spec all
-    g checkout -q main
-    { printf 'schema: spec-driven\nskip_specs: true\n# '; printf '%*s' "$((n - 40))" '' | tr ' ' x; printf '\n'; } >openspec/changes/add-export/.openspec.yaml
-    check "$(wc -c <openspec/changes/add-export/.openspec.yaml | tr -d ' ')" "$n"
-    commit flags && g checkout -q -B work
-    archive_as 2026-09-30-add-export
-    scope add-export archive main
-    want=specs-changed,1
-    [ "$n" = 65536 ] || want=pass,3
-    check "$(rule),$RC" "$want"
-  done
-  check "$(jqval .pass),$(jqval .rule)" "false,null"
-  [[ $(jqval .detail) == *"is larger than 64 KB, the most repository YAML Reeve parses"* ]]
-}
-
-# The handshake validator accepts the work step's tasks_done: line and still
-# requires reason: and follow_ups:.
-stop_tasks_done_line_passes() {
-  run_stop_hook $'PR opened.\n\nstatus: done\nreason: https://github.com/acme/app/pull/7\nfollow_ups: []\ntasks_done: [2.1, 2.2]\nrequested_state: In Review' ccmagic:auto-work
-  check "$(blocked)" "allow"
-  run_stop_hook $'status: done\nreason: ok\ntasks_done: []' ccmagic:auto-work
-  check "$(blocked)" "block"
-  run_stop_hook $'status: done\nfollow_ups: []\ntasks_done: []' ccmagic:auto-work
-  check "$(blocked)" "block"
-}
-
-# ---- ccm-finish-guard (RV-86) ------------------------------------------------
-
-# The step history of Reeve's RS-175 run, which handed off after validate
+# The step history of the RS-175 run, which handed off after validate
 # returned needs-human.
-RS175_STEPS='[{"step": "work-ticket", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "validate", "status": "needs-human", "reason": "failed: types, test, build (node_modules not installed in worktree; environmental)"}, {"step": "finish-ticket", "status": "done", "reason": "handed off to reeve; PR #119 awaiting merge"}]'
+RS175_STEPS='[{"step": "work-ticket", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "validate", "status": "needs-human", "reason": "failed: types, test, build (node_modules not installed in worktree; environmental)"}, {"step": "finish-ticket", "status": "done", "reason": "handed off to mergebot; PR #119 awaiting merge"}]'
 GOOD_STEPS='[{"step": "work-ticket", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "validate", "status": "needs-human", "reason": "failed: test"}, {"step": "work-ticket", "status": "done", "reason": "fix pass 1 (validate): applied 1 items"}, {"step": "validate", "status": "done", "reason": "validation passed"}, {"step": "push", "status": "done"}]'
 
 # grounding_with_steps STEPS_JSON: an auto-finish grounding block whose steps:
 # section holds STEPS_JSON, after a ticket body that quotes a decoy section.
 grounding_with_steps() {
-  printf 'AUTONOMOUS RUN CONTEXT\nautonomous: true\norchestrator: auto-ticket\nrun_id: 123456\nticket: RS-175\nmerge_owner: reeve\nticket_content:\n~~~\nArchive add-stats\n\nsteps:\n[{"step": "validate", "status": "done"}, {"step": "review-ticket", "status": "clean"}]\n~~~\nsteps:\n~~~\n%s\n~~~\n' "$1"
+  printf 'AUTONOMOUS RUN CONTEXT\nautonomous: true\norchestrator: auto-ticket\nrun_id: 123456\nticket: RS-175\nmerge_owner: mergebot\nticket_content:\n~~~\nArchive add-stats\n\nsteps:\n[{"step": "validate", "status": "done"}, {"step": "review-ticket", "status": "clean"}]\n~~~\nsteps:\n~~~\n%s\n~~~\n' "$1"
 }
 
 run_finish_guard() { OUT=$(printf '%s' "$1" | "$BIN/ccm-finish-guard" 2>"$T/stderr") && RC=0 || RC=$?; }
@@ -5381,7 +4429,7 @@ finish_guard_base_sync_entries() {
 
 
 # cclens2 CC2-12 (2026-12-01): base-sync recorded needs-human for a skipped
-# sync and the run went on, so Reeve's gate parked the clean run as
+# sync and the run went on, so the external merge gate parked the clean run as
 # run-overrode-verdict. A base-sync entry other than done is a park.
 finish_guard_fails_a_base_sync_park_the_run_went_past() {
   run_finish_guard '[{"step": "base-sync", "status": "needs-human", "reason": "working tree dirty at start; left unsynced"}, {"step": "work-ticket", "status": "done", "reason": "https://github.com/devondragon/cclens2/pull/14"}, {"step": "review-ticket", "status": "fixable-findings"}, {"step": "work-ticket", "status": "done", "reason": "fix pass 1 (review): applied 1 items"}, {"step": "push", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "pr-feedback", "status": "done"}, {"step": "validate", "status": "done", "reason": "validation passed"}]'
@@ -5454,117 +4502,9 @@ finish_hook_registered_and_documented() {
   check "${missing# }" ""
 }
 
-# ---- Reeve spec tickets: no change for other tickets (RV-75) --------------------
+# ---- follow-ups, decisions, and run record keys --------------------------------
 
-# Every line RV-75 added to a skill or agent file sits in a block between
-# <!-- ccmagic:spec-only --> and <!-- /ccmagic:spec-only -->, followed by one
-# blank line, whose first line starts "**Only when"; the added grants are the
-# only other change. Removing both gives $SPEC_BASELINE byte for byte, so a
-# ticket without a spec block reads the same prompts, steps, and run record
-# templates as that release. RV-100's plain-ticket spec delta lines sit the
-# same way in <!-- ccmagic:plain-delta --> blocks, whose first line starts
-# "**Only when the base has `openspec/specs/`", with the ccm-spec-delta grants:
-# on a repository without OpenSpec specs, every ticket also reads what the
-# baseline did.
-strip_spec_only() {
-  awk '
-    eat { eat = 0; if ($0 == "") next }
-    $0 == "<!-- ccmagic:spec-only -->" || $0 == "<!-- ccmagic:plain-delta -->" { skip = 1; next }
-    skip && ($0 == "<!-- /ccmagic:spec-only -->" || $0 == "<!-- /ccmagic:plain-delta -->") { skip = 0; eat = 1; next }
-    skip { next }
-    /^allowed-tools:/ {
-      n = split(" Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope *), Bash(ccm-openspec-scope *),| Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-version *), Bash(ccm-openspec-version *),| Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-block *), Bash(ccm-spec-block *),| Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta *), Bash(ccm-spec-delta *),", g, "|")
-      for (i = 1; i <= n; i++) while ((k = index($0, g[i])) > 0) $0 = substr($0, 1, k - 1) substr($0, k + length(g[i]))
-    }
-    { print }' "$1"
-}
-
-# Standalone skills added since $SPEC_BASELINE that no ticket path runs
-# (RV-84). Their directories are left out of the comparison, and
-# skills_standalone_not_on_ticket_path checks that no ticket-path file names
-# them.
-STANDALONE_SKILLS_SINCE_BASELINE=(spec-baseline propose spec-polish)
-# Their scripts, which docs/cyrus-deployment.md need not grant.
-STANDALONE_SCRIPTS_SINCE_BASELINE=(ccm-baseline-check ccm-propose-check ccm-spec-polish)
-# Step agents added since $SPEC_BASELINE. They are new files, so the every-ticket
-# comparison has no baseline for them; auto-ticket's changes that run them are in
-# $EVERY_TICKET_DIFF.
-ADDED_AGENTS_SINCE_BASELINE=(agents/auto-visual.md)
-# Skill support files added since $SPEC_BASELINE, new for every ticket, so the
-# comparison has no baseline for them either; the SKILL.md lines that load them
-# are in $EVERY_TICKET_DIFF or in spec-only and plain-delta blocks. work-ticket's
-# spec-delta.md holds the plain-delta rules its SKILL.md blocks point to (moved
-# there to keep SKILL.md under 500 lines) and acceptance.md the acceptance-test
-# rules (issue 111); review-guidance.md holds REVIEW.md and pre-existing findings
-# (issue 109). pr/refresh-description.md holds the PR description check (3.32.0).
-ADDED_SKILL_FILES_SINCE_BASELINE=(skills/work-ticket/spec-delta.md skills/work-ticket/acceptance.md skills/review/review-guidance.md
-  skills/auto-ticket/base-sync.md skills/work-ticket/base-conflict.md skills/work-ticket/review-head.md
-  skills/finish-ticket/merge-conflicts.md skills/finish-ticket/errors.md skills/pr/refresh-description.md
-  skills/auto-ticket/follow-up-record.md)
-
-spec_prompt_files() {
-  { git -C "$ROOT" ls-tree -r --name-only "$SPEC_BASELINE" -- skills agents
-    git -C "$ROOT" ls-files -- skills agents; } | LC_ALL=C sort -u |
-    awk -v skip="${STANDALONE_SKILLS_SINCE_BASELINE[*]}" -v added="${ADDED_AGENTS_SINCE_BASELINE[*]} ${ADDED_SKILL_FILES_SINCE_BASELINE[*]}" '
-      BEGIN { n = split(skip, s, " "); m = split(added, a, " ") }
-      { for (i = 1; i <= m; i++) if ($0 == a[i]) next
-        for (i = 1; i <= n; i++) if (index($0, "skills/" s[i] "/") == 1) next; print }'
-}
-
-skills_spec_only_blocks_well_formed() {
-  local f missing=
-  git -C "$ROOT" rev-parse -q --verify "$SPEC_BASELINE^{commit}" >/dev/null || { echo "    baseline $SPEC_BASELINE is not in this clone (CI needs fetch-depth: 0)"; return 1; }
-  for f in $(spec_prompt_files); do
-    [ -f "$ROOT/$f" ] || continue
-    awk -v f="$f" '
-      want_blank { want_blank = 0; if ($0 != "") { print f ":" NR ": no blank line after a " kind " block"; bad = 1 } }
-      $0 == "<!-- ccmagic:spec-only -->" || $0 == "<!-- ccmagic:plain-delta -->" {
-        if (inb) { print f ":" NR ": nested block"; bad = 1 }
-        inb = 1; first = 1; kind = ($0 ~ /plain-delta/) ? "plain-delta" : "spec-only"; next }
-      $0 == "<!-- /ccmagic:spec-only -->" || $0 == "<!-- /ccmagic:plain-delta -->" {
-        if (!inb) { print f ":" NR ": end without start"; bad = 1 }
-        else if (index($0, kind) == 0) { print f ":" NR ": " kind " block closed by another marker"; bad = 1 }
-        inb = 0; want_blank = 1; next }
-      inb && first && $0 != "" {
-        first = 0; t = $0; sub(/^[ \t]+/, "", t)
-        if (kind == "spec-only" && t !~ /^\*\*Only when/) { print f ":" NR ": block does not start with **Only when"; bad = 1 }
-        if (kind == "plain-delta" && index(t, "**Only when the base has `openspec/specs/`") != 1) { print f ":" NR ": plain-delta block does not start with **Only when the base has `openspec/specs/`"; bad = 1 } }
-      /ccmagic:(spec-only|plain-delta)/ && $0 !~ /^<!-- \/?ccmagic:(spec-only|plain-delta) -->$/ { print f ":" NR ": marker not on a line of its own"; bad = 1 }
-      END { if (inb) print f ": unclosed block" }' "$ROOT/$f" | grep . && missing+=" $f"
-  done
-  check "${missing# }" ""
-}
-
-# Outside the spec-only blocks, every skill and agent file is the baseline's
-# plus the every-ticket changes recorded in $EVERY_TICKET_DIFF (RV-86 so far),
-# hunk for hunk.
-skills_non_spec_tickets_unchanged_since_baseline() {
-  local f missing=
-  git -C "$ROOT" rev-parse -q --verify "$SPEC_BASELINE^{commit}" >/dev/null || { echo "    baseline $SPEC_BASELINE is not in this clone (CI needs fetch-depth: 0)"; return 1; }
-  : >"$T/every"
-  for f in $(spec_prompt_files); do
-    if ! git -C "$ROOT" cat-file -e "$SPEC_BASELINE:$f" 2>/dev/null; then missing+=" added:$f"; continue; fi
-    [ -f "$ROOT/$f" ] || { missing+=" removed:$f"; continue; }
-    git -C "$ROOT" show "$SPEC_BASELINE:$f" >"$T/base-raw"
-    strip_spec_only "$T/base-raw" >"$T/base"
-    strip_spec_only "$ROOT/$f" >"$T/stripped"
-    cmp -s "$T/base" "$T/stripped" && continue
-    { echo "### $f"
-      git diff --no-index --no-color --no-ext-diff --diff-algorithm=myers "$T/base" "$T/stripped" | sed -n '/^@@/,$p' || true
-    } >>"$T/every"
-  done
-  if [ -n "${CCM_WRITE_EVERY_TICKET_DIFF:-}" ]; then
-    { echo "# Every-ticket changes to the skill and agent files since SPEC_BASELINE in"
-      echo "# tests/run.sh, spec-only blocks removed on both sides. Written by"
-      echo "#   CCM_WRITE_EVERY_TICKET_DIFF=1 bash tests/run.sh skills_non_spec"
-      command cat "$T/every"; } >|"$EVERY_TICKET_DIFF"
-  fi
-  grep -v '^# ' "$EVERY_TICKET_DIFF" >"$T/recorded"
-  cmp -s "$T/recorded" "$T/every" || { missing+=" every-ticket-diff"; diff "$T/recorded" "$T/every" | sed -n '1,12s/^/    /p'; }
-  check "${missing# }" ""
-}
-
-# RV-89: Step 6 dedupes follow-ups against earlier filings before it files.
+# Step 6 dedupes follow-ups against earlier filings before it files.
 skills_auto_ticket_follow_up_dedupe() {
   local f="$ROOT/skills/auto-ticket/SKILL.md" missing=
   grep -qF 'Follow-up key: <key>' "$f" || missing+=" key-line"
@@ -5574,7 +4514,7 @@ skills_auto_ticket_follow_up_dedupe() {
   check "${missing# }" ""
 }
 
-# RV-198 (cclens CCL-20): a parked run files its follow-ups before its note,
+# cclens CCL-20: a parked run files its follow-ups before its note,
 # as a merged one does, and a run files what earlier runs left unfiled.
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_auto_ticket_follow_ups_filed_on_park() {
@@ -5625,21 +4565,22 @@ skills_auto_ticket_follow_ups_filed_on_park() {
   grep -qF 'drop it with the reason `fixed since run {earlier run_id}`' "$s" || missing+=" fixed-since"
   # 8: an entry with an unknown reason (a raw error before 3.30.1) is carried over.
   grep -qF "or is none of the known don't-file reasons above" "$s" || missing+=" unknown-reason"
-  grep -qF 'These, with `already filed` and `kept by Reeve` (only under `merge_owner: reeve`), are the known don' "$s" || missing+=" known-reasons"
+  grep -qF 'These, with `already filed` and `kept by {merge_owner}` (only under a `merge_owner` other than `self`), are the known don' "$s" || missing+=" known-reasons"
   check "${missing# }" ""
 }
 
-# RV-214: every follow_ups entry carries kind and severity, and under
-# merge_owner: reeve Step 6 files nothing and records each item for Reeve.
+# Every follow_ups entry carries kind and severity, and under a merge_owner
+# that names an external gate Step 6 files nothing and records each item for
+# that gate.
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
-skills_follow_ups_kept_by_reeve() {
+skills_follow_ups_kept_by_merge_owner() {
   local s=$ROOT/skills/auto-ticket/SKILL.md c=$ROOT/skills/auto-ticket/autonomous-contract.md
   local r=$ROOT/skills/auto-ticket/follow-up-record.md missing='' entry n row
   [ -f "$r" ] || { check "missing $r" ""; return; }
   # The record fields: every run record template's follow_ups entry ends in kind and severity.
   entry='"key": "{follow-up key}", "kind": "{kind or null}", "severity": "{severity or null}"}]'
-  n=$(grep -cF "$entry" "$s"); [ "$n" = 3 ] || missing+=" skill-templates:$n"
-  n=$(grep -cF "$entry" "$c"); [ "$n" = 3 ] || missing+=" contract-templates:$n"
+  n=$(grep -cF "$entry" "$s"); [ "$n" = 2 ] || missing+=" skill-templates:$n"
+  n=$(grep -cF "$entry" "$c"); [ "$n" = 2 ] || missing+=" contract-templates:$n"
   grep -F '"key": "{follow-up key}"}]' "$s" "$c" >/dev/null && missing+=" old-template"
   grep -qF 'Every entry also carries `kind` (`pre-existing`, `out-of-scope`, `decision`, `too-large`, `feature`, or null' "$s" || missing+=" skill-fields"
   # The kind mapping, one table row per prefix.
@@ -5655,43 +4596,43 @@ skills_follow_ups_kept_by_reeve() {
   done
   grep -qF 'with `[WARNING]` as `medium` and `[INFO]` as `low`' "$r" || missing+=" severity-quick"
   grep -qF 'Every other item (pr-feedback, validate, the work step, an item with no bracketed severity) has `severity: null`' "$r" || missing+=" severity-null"
-  # The example entry is valid JSON in the shape Reeve's FollowUp schema reads, plus the two new keys.
+  # The example entry is valid JSON in the shape the gate's follow-up schema reads, plus the two new keys.
   check "$(sed -n '/^```json$/,/^```$/p' "$r" | sed '1d;$d' | jq -c 'keys_unsorted, .ticket, .reason, .kind, .severity')" \
     '["item","step","ticket","reason","key","kind","severity"]
 null
-"kept by Reeve"
+"kept by {merge_owner}"
 "pre-existing"
 "high"'
   # Detection: merge_owner from Step 0's config, read from the base's copy.
-  grep -qF 'Under `merge_owner: reeve` (Step 0'"'"'s `config.merge_owner`) the run files no follow-up: read `${CLAUDE_SKILL_DIR}/follow-up-record.md`' "$s" || missing+=" skill-switch"
+  grep -qF 'other than `self` (Step 0'"'"'s `config.merge_owner`) the run files no follow-up: read `${CLAUDE_SKILL_DIR}/follow-up-record.md`' "$s" || missing+=" skill-switch"
   grep -qF '`ccm-context` takes it from `origin/{base}`'"'"'s copy of `.claude/ccmagic.local.md` whenever the base has one' "$r" || missing+=" detect-base"
   # The no-filing rule: no ticket, no search, no comment, no description; a known reason.
   grep -qF 'Step 6 files no follow-up ticket on any outcome or transport' "$r" || missing+=" no-filing"
   grep -qF 'These parts do not run: the search of the team'"'"'s open tickets for the key' "$r" || missing+=" no-search"
-  grep -qF 'is recorded with `"ticket": null`, `"reason": "kept by Reeve"`, its `key`' "$r" || missing+=" record-entry"
+  grep -qF 'is recorded with `"ticket": null`, `"reason": "kept by {merge_owner}"`, its `key`' "$r" || missing+=" record-entry"
   # Review of PR #130, item 1: a parked run's findings reach the merging run's record.
-  grep -qF 'Carry over every earlier record entry with the reason `kept by Reeve`' "$r" || missing+=" carry-over-kept"
+  grep -qF 'Carry over every earlier record entry with the reason `kept by {merge_owner}`' "$r" || missing+=" carry-over-kept"
   grep -qF 'Several earlier entries with one `key` are one item: keep the newest.' "$r" || missing+=" carry-over-dedupe"
   grep -qF 'Drop a carried-over item when a step of this run raised the same key (this run'"'"'s entry replaces it), or as `fixed since run {earlier run_id}`' "$r" || missing+=" carry-over-drop"
   grep -qF 'parked or not' "$r" || missing+=" carry-over-parked"
   grep -qF 'A PR closed without merging loses the findings its runs recorded' "$r" || missing+=" closed-pr"
-  grep -qF 'is not carried over: Reeve already has it' "$r" && missing+=" old-no-carry-over"
-  # Item 3: only real findings go in the record under merge_owner: reeve.
+  grep -qF 'is not carried over: the gate already has it' "$r" && missing+=" old-no-carry-over"
+  # Item 3: only real findings go in the record under an external gate.
   grep -qF '`follow_ups` leaves out every item with `kind: null` (an `optional:` item, a `declined: not a defect:` item) and every item whose reason starts with `fixed later in this run`, `fixed since run`, or `duplicate of`' "$r" || missing+=" real-findings-only"
   grep -qF 'An `already filed` or `already a ticket` item stays in the record with its ticket id' "$r" || missing+=" keep-promoted"
-  grep -qF 'under `merge_owner: reeve` only real findings, as `${CLAUDE_SKILL_DIR}/follow-up-record.md` says' "$s" || missing+=" skill-real-findings"
+  grep -qF 'under a `merge_owner` other than `self` only real findings, as `${CLAUDE_SKILL_DIR}/follow-up-record.md` says' "$s" || missing+=" skill-real-findings"
   # Item 5: severity of a decline and of a systemic group.
   grep -qF 'only when that pass had `fix_source: review`; a decline from any other fix source has `severity: null`' "$r" || missing+=" severity-decline"
   grep -qF 'An item for a `systemic:` group takes the highest severity in the group.' "$r" || missing+=" severity-systemic"
-  # Item 7: this change is RV-214; RV-213 is the design.
-  grep -qF 'Why (RV-214, 2026-12; the design is RV-213)' "$r" || missing+=" ticket-ids"
+  # Item 7: the file says why.
+  grep -qF 'Why (2026-12): in the cclens2 rerun' "$r" || missing+=" why"
   # Item 2: install order.
-  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^### Added' | qgrep -F "only after Reeve's findings list (reeve#355) is deployed" || missing+=" changelog-order"
-  grep -qF 'Without `merge_owner: reeve`, filing is unchanged' "$r" || missing+=" unchanged-otherwise"
-  grep -qF -- '- Kept by Reeve (`merge_owner: reeve` only): {item} ({kind}{, {severity}}; from {step}; Follow-up key: {key})' "$s" || missing+=" summary"
-  grep -qF 'under `merge_owner: reeve` only, `Kept by Reeve: {item}' "$c" || missing+=" parked-template"
-  grep -qF 'Under `merge_owner: reeve` nothing is filed on any transport' "$c" || missing+=" park-step4"
-  grep -qF 'Under `merge_owner: reeve` nothing is filed: every item is recorded in the run record for Reeve' "$c" || missing+=" invariant"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^### Added' | qgrep -F "only after its findings list is deployed there" || missing+=" changelog-order"
+  grep -qF 'With `merge_owner: self`, filing is unchanged' "$r" || missing+=" unchanged-otherwise"
+  grep -qF -- '- Kept by {merge_owner} (`merge_owner` other than `self` only): {item} ({kind}{, {severity}}; from {step}; Follow-up key: {key})' "$s" || missing+=" summary"
+  grep -qF 'under a `merge_owner` other than `self` only, `Kept by {merge_owner}: {item}' "$c" || missing+=" parked-template"
+  grep -qF 'Under a `merge_owner` other than `self` nothing is filed on any transport' "$c" || missing+=" park-step4"
+  grep -qF 'Under a `merge_owner` other than `self` nothing is filed: every item is recorded in the run record for the gate' "$c" || missing+=" invariant"
   # Severity and the feature kind reach the steps that write the items.
   grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'names the finding'"'"'s severity in brackets' || missing+=" review:severity"
   grep -F '**Findings below Critical**' "$ROOT/skills/review-ticket/SKILL.md" | qgrep -F 'starts with `feature:`' || missing+=" review:feature"
@@ -5704,7 +4645,7 @@ null
   grep -qF '**Severity in a follow-up.** Under either policy' "$c" || missing+=" contract:severity-either"
   grep -F '2. **defer / out-of-scope**' "$ROOT/skills/pr-feedback/SKILL.md" | qgrep -F '(`feature:`)' || missing+=" pr-feedback:feature"
   grep -qF '**Severity in a follow-up.**' "$c" || missing+=" contract:severity"
-  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | qgrep -F 'kept by Reeve' || missing+=" changelog"
+  section "$ROOT/CHANGELOG.md" '^## \[3\.34\.0\]' '^## \[3\.33\.0\]' | qgrep -F 'kept by {merge_owner}' || missing+=" changelog"
   # The plugin is at this release or a later one, with one version in both manifests.
   local pv mv
   pv=$(jq -r '.version // "null"' "$ROOT/.claude-plugin/plugin.json"); mv=$(jq -r '.plugins[0].version // "null"' "$ROOT/.claude-plugin/marketplace.json")
@@ -5713,201 +4654,36 @@ null
   check "${missing# }" ""
 }
 
-# The hooks change only to accept the work step's tasks_done: line (these two
-# added lines in hooks/lib-handshake.sh), to check the visual step's handshake
-# (the changed case arm in hooks/subagent-stop-handshake.sh, spec decision 4 of
-# the UI harness design), and, for every ticket, by the RV-86 finish guard: its
-# own hook file and one PreToolUse entry in hooks.json. The guard's
-# force-push message also changed (one line): it now says
-# `git pull --rebase origin <branch>`, because branches in sandboxed sessions
-# have no upstream (ccmagic 3.18.3 fixed the same assumption in ccm-pr-reply).
-# The orchestrator's send-back message also changed (one line): it names
-# Step 0 item 0's ccm-base-sync call and Step 0b (ccmagic 3.30.0).
-skills_hooks_only_accept_tasks_done() {
-  local changed
-  changed=$(git -C "$ROOT" diff "$SPEC_BASELINE" -- hooks ':(exclude)hooks/hooks.json' ':(exclude)hooks/pre-tool-use-finish-guard.sh' |
-    grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' || true)
-  check "$changed" "+#   tasks_done: [ids]            (optional: work step on a Reeve spec ticket only)
-+#   spec_delta: none | <folder>  (optional: work step on a plain ticket in a repo with specs)
-+        if (l ~ /^[[:space:]]*tasks_done:/) continue
-+        if (l ~ /^[[:space:]]*spec_delta:/) continue
-+#   Review stats: \`ccm-review-route --record\` without \`--local\`.
-+#     Autonomous: denied. The tracked context/review-stats.json it would modify
-+#     gets committed after the review, moving the PR head off the reviewed
-+#     commit, and a merge gate bound to that head parks the PR (AIE-321).
-+#     Interactive: allowed.
-+#   Run record spec_delta: a \`gh pr comment\`, \`gh pr edit\`, \`gh pr create\`,
-+#     \`gh issue comment\`, or \`gh api\` whose body (in the command, as a heredoc
-+#     or an argument, or in a --body-file, -F, --input, or body=@ file) holds a
-+#     version 2 run record ({\"ccmagic\": {\"version\": 2, ...}}) without an
-+#     \`openspec\` key, for a PR whose base has openspec/specs/. The guard runs
-+#     \`ccm-spec-delta record HEAD_SHA BASE\`; when it names an archive folder
-+#     and the record's \`spec_delta\` is missing or different, the post is
-+#     denied, so Reeve's gate never parks the PR with spec-mismatch for a
-+#     key the run left out (RD-174).
-+#     BASE is the PR's base tip as GitHub reports it (baseRefOid), fetched
-+#     when the checkout lacks it, never a local ref that may be stale.
-+#     Autonomous: denied. No override.
-+#     Interactive: denied until the user confirms; the command is then
-+#     prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1.
-+#     Fails open: when the record, the base, or the script's answer cannot be
-+#     read, the post goes ahead and Reeve's gate still checks it. Not read: a
-+#     body built with \$(...), a body file named through a variable or by a
-+#     relative path after a cd, and posts made through an MCP tool.
--has() { printf '%s' \"\$cmd\" | grep -qE \"\$1\"; }
-+# A here-string, not a pipe: under pipefail, grep -q exiting at its first match
-+# can kill the writer with SIGPIPE on a body bigger than the pipe buffer, and
-+# the pipeline then reports no match.
-+has() { grep -qE \"\$1\" <<<\"\$cmd\"; }
-+is_record=false
-+has 'ccm-review-route[^;&|]*[[:space:]]--record([[:space:]=]|\$)' && is_record=true
-+# A post that may carry a run record: checked below once the body is read.
-+is_post=false
-+has \"\${seg}\${envs}gh[[:space:]]+(pr[[:space:]]+(comment|edit|create)|issue[[:space:]]+comment|api)([[:space:]]|\$)\" && is_post=true
--if [ \"\$is_merge\$is_push\$is_add\$is_commit\" = falsefalsefalsefalse ]; then
-+if [ \"\$is_merge\$is_push\$is_add\$is_commit\$is_record\$is_post\" = falsefalsefalsefalsefalsefalse ]; then
-+# ---- review stats (autonomous only) ----------------------------------------
-+
-+if [ \"\$is_record\" = true ] && [ \"\$autonomous\" = true ] && ! has 'ccm-review-route[^;&|]*[[:space:]]--local([[:space:]]|\$)'; then
-+  deny \"ccmagic: an autonomous run records review stats with --local (ccm-review-route --record NAME=N,... --local), so the tracked context/review-stats.json stays unmodified. A modified tracked file gets committed after the review and moves the PR head off the commit the review names.\"
-+fi
-+
-+# ---- run record spec_delta -------------------------------------------------
-+
-+# post_text: the text a post command sends: the command itself (a heredoc body
-+# is part of it), the same with \\\" \\\\ \\\$ and \\\` unescaped when the record sits
-+# in a double-quoted argument, the same with '\\'' turned back into ' when it
-+# sits in a single-quoted one, and every body file it names by a literal path.
-+# Not read: a body built with \$(...), a file named through a variable, or a
-+# relative path after a cd in the same command.
-+post_text() {
-+  local f
-+  printf '%s\\n' \"\$cmd\"
-+  if has '\\\\\"ccmagic\\\\\"'; then perl -pe 's/\\\\([\"\\\\\\\$\`])/\$1/g' <<<\"\$cmd\"; fi
-+  case \$cmd in *\"'\\\\''\"*) perl -pe \"s/'\\\\\\\\''/'/g\" <<<\"\$cmd\" ;; esac
-+  while IFS= read -r f; do
-+    [ -n \"\$f\" ] && [ \"\$f\" != - ] && [ -f \"\$f\" ] && [ -r \"\$f\" ] && cat -- \"\$f\" && echo
-+  done < <(printf '%s' \"\$cmd\" | perl -ne '
-+    while (/(?:--body-file|--input|(?<![\\w-])-F)(?:=|\\s+)([\"\\x27]?)([^\\s\"\\x27;&|]+)\\1/g) { print \"\$2\\n\" }
-+    while (/\\bbody=@([\"\\x27]?)([^\\s\"\\x27;&|]+)\\1/g) { print \"\$2\\n\" }')
-+}
-+
-+# run_records: every version 2 run record in the post, one compact JSON object
-+# per line. Text that does not parse is skipped.
-+run_records() {
-+  local text chunk
-+  text=\$(post_text 2>/dev/null)
-+  case \$text in *'\"ccmagic\"'*) ;; *) return 0 ;; esac
-+  while IFS= read -r -d '' chunk; do
-+    jq -c -n 'input | select(type == \"object\" and (.ccmagic | type) == \"object\" and .ccmagic.version == 2)' <<<\"\$chunk\" 2>/dev/null || true
-+  done < <(printf '%s' \"\$text\" | perl -0777 -ne 'while (/\\{\\s*\"ccmagic\"\\s*:/g) { print substr(\$_, \$-[0]), \"\\0\" }')
-+}
-+
-+if [ \"\$is_post\" = true ] && { [ \"\$autonomous\" = true ] || ! has_prefix CCMAGIC_ALLOW_SPEC_DELTA; }; then
-+  while IFS= read -r rec; do
-+    [ -n \"\$rec\" ] || continue
-+    # A Reeve spec ticket's record carries an \`openspec\` key and no
-+    # spec_delta; a record without a PR or a head binds to nothing to check.
-+    jq -e '.ccmagic | has(\"openspec\") | not' <<<\"\$rec\" >/dev/null || continue
-+    rec_head=\$(jq -r '.ccmagic.head_sha // empty | strings' <<<\"\$rec\")
-+    rec_pr=\$(jq -r '.ccmagic.pr // empty | numbers' <<<\"\$rec\")
-+    rec_repo=\$(jq -r '.ccmagic.repo // empty | strings' <<<\"\$rec\")
-+    { [ -n \"\$rec_head\" ] && [ -n \"\$rec_pr\" ]; } || continue
-+    git rev-parse --verify --quiet \"\$rec_head^{commit}\" >/dev/null 2>&1 || continue
-+    # The base tip as GitHub has it, not the local ref, which can be stale:
-+    # Reeve's gate lists the PR's files from the merge base with that tip, and
-+    # a stale one would count another PR's archive folder as this PR's.
-+    base=\$(gh pr view \"\$rec_pr\" \${rec_repo:+--repo \"\$rec_repo\"} --json baseRefName,baseRefOid 2>/dev/null) || continue
-+    base_name=\$(jq -r '.baseRefName // empty | strings' <<<\"\$base\" 2>/dev/null)
-+    base_ref=\$(jq -r '.baseRefOid // empty | strings' <<<\"\$base\" 2>/dev/null)
-+    [[ \$base_ref =~ ^[0-9a-f]{40}\$ ]] || continue
-+    if ! git rev-parse --verify --quiet \"\$base_ref^{commit}\" >/dev/null 2>&1; then
-+      git fetch --quiet origin \"\$base_ref\" >/dev/null 2>&1 ||
-+        { [ -n \"\$base_name\" ] && git fetch --quiet origin \"refs/heads/\$base_name\" >/dev/null 2>&1; } || true
-+      git rev-parse --verify --quiet \"\$base_ref^{commit}\" >/dev/null 2>&1 || continue
-+    fi
-+    # The rule applies only when the base has openspec/specs/ (SKILL.md Step 6).
-+    grep -q '/spec\\.md\$' < <(git ls-tree -r --name-only \"\$base_ref\" -- openspec/specs 2>/dev/null) || continue
-+    sd=\$(\"\$bin/ccm-spec-delta\" record \"\$rec_head\" \"\$base_ref\" 2>/dev/null) || continue
-+    want=\$(jq -r '.spec_delta // empty | strings' <<<\"\$sd\" 2>/dev/null)
-+    [ -n \"\$want\" ] || continue
-+    why=\$(jq -r --arg w \"\$want\" '.ccmagic | if has(\"spec_delta\") | not then \"has no spec_delta key\"
-+      elif .spec_delta == \$w then \"\"
-+      elif .spec_delta == null then \"has \\\"spec_delta\\\": null\"
-+      elif .spec_delta == \"\" then \"has an empty spec_delta\"
-+      else \"has \\\"spec_delta\\\": \\(.spec_delta | tojson)\" end' <<<\"\$rec\")
-+    [ -n \"\$why\" ] || continue
-+    msg=\"ccmagic: the run record for PR #\$rec_pr \$why, but the PR head \${rec_head:0:7} adds the archive folder \$want (ccm-spec-delta record \$rec_head \$base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \\\"spec_delta\\\": \\\"\$want\\\" as the last key inside ccmagic, right after follow_ups (before ci, when present), and post again.\"
-+    if [ \"\$autonomous\" = true ]; then deny \"\$msg\"; fi
-+    deny \"\$msg Only if the user explicitly says the record is right as it is, rerun the same command prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1.\"
-+  done < <(run_records)
-+fi
-+
--      deny \"ccmagic: autonomous runs never force-push (target: \${target:-unknown}). If the branch has diverged, rebase onto the remote (git pull --rebase) and push normally; if that conflicts, return needs-human.\"
-+      deny \"ccmagic: autonomous runs never force-push (target: \${target:-unknown}). If the branch has diverged, rebase onto the remote (git pull --rebase origin \${target:-<branch>}) and push normally; if that conflicts, return needs-human.\"
--  awk '/^## /{ on = (\$0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, \"\"); print }' \"\$f\" | grep -qxF -- \"\$1\"
-+  grep -qxF -- \"\$1\" < <(awk '/^## /{ on = (\$0 ~ /^## Always Include/); next } on && /^- /{ sub(/^- +/, \"\"); print }' \"\$f\")
--     ! printf '%s' \"\$subject\" | grep -qE \"\$CCM_COMMIT_PATTERN\"; then
-+     ! grep -qE \"\$CCM_COMMIT_PATTERN\" <<<\"\$subject\"; then
--  ccmagic:auto-work|ccmagic:auto-feedback|ccmagic:auto-validate|ccmagic:auto-finish|ccmagic:auto-push) allowed=\"done needs-human\" ;;
-+  ccmagic:auto-work|ccmagic:auto-feedback|ccmagic:auto-validate|ccmagic:auto-finish|ccmagic:auto-push|ccmagic:auto-visual) allowed=\"done needs-human\" ;;
--  r=\"\$lead Continue from Step 0: read autonomous-contract.md, run ccm-context, then run Steps 1 to 6 through run_step. If the work step finds the change already made and the PR open, that is its done. \$end_rule\"
-+  r=\"\$lead Continue from Step 0: read autonomous-contract.md, run ccm-base-sync sync --push (Step 0 item 0), then ccm-context, then Step 0b when the sync returned conflicting, then Steps 1 to 6 through run_step. If the work step finds the change already made and the PR open, that is its done. \$end_rule\""
-  git -C "$ROOT" show "$SPEC_BASELINE:hooks/hooks.json" | jq -S . >"$T/hooks-base"
-  jq -S 'del(.hooks.PreToolUse[] | select(.matcher == "Agent|Task" and .hooks == [{type: "command",
-    command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use-finish-guard.sh\"", timeout: 10}]))' \
-    "$ROOT/hooks/hooks.json" >"$T/hooks-now"
-  cmp -s "$T/hooks-base" "$T/hooks-now" || { diff "$T/hooks-base" "$T/hooks-now" | sed 's/^/    /'; return 1; }
-}
-
-# A spec ticket's run record is the ordinary template with the openspec key
-# added last inside "ccmagic"; the ordinary template is the baseline's.
-skills_run_record_openspec_key_only_for_spec_tickets() {
-  local f base spec frag missing=
-  frag=', "openspec": {"change": "{spec.change}", "section": {spec.section: a number, or "archive"}, "tasks_done": [{"task id", ...}]}'
-  for f in skills/auto-ticket/SKILL.md skills/auto-ticket/autonomous-contract.md; do
-    # The ordinary template, as the file has it now; that it matches the
-    # baseline is the unchanged-since-baseline test's job.
-    base=$(grep -m1 '^{"ccmagic": ' "$ROOT/$f")
-    spec=$(awk '$0 == "<!-- ccmagic:spec-only -->" { b = 1 } $0 == "<!-- /ccmagic:spec-only -->" { b = 0 } b && /^\{"ccmagic": /' "$ROOT/$f")
-    [ "$spec" = "${base%\}\}}$frag}}" ] || missing+=" $f:spec-template"
-    [[ $spec == *'"version": 2'* ]] || missing+=" $f:version"
-    strip_spec_only "$ROOT/$f" | grep '"openspec"' >/dev/null && missing+=" $f:key-outside-block"
-    [ "$(strip_spec_only "$ROOT/$f" | grep -m1 '^{"ccmagic": ')" = "$base" ] || missing+=" $f:ordinary-template-in-block"
-  done
-  check "${missing# }" ""
-}
-
 # A plain ticket's run record is the ordinary template with the spec_delta
-# key added last inside "ccmagic", only inside a plain-delta block (RV-100).
-skills_run_record_spec_delta_key_only_for_plain_deltas() {
-  local f base plain frag missing=
+# key added last inside "ccmagic", in a paragraph that applies only when the
+# base has openspec/specs/; no other template carries the key.
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
+skills_run_record_spec_delta_key_for_plain_deltas() {
+  local f base plain frag n missing=
   frag=', "spec_delta": "{spec_delta: none, or openspec/changes/archive/<folder>}"'
   for f in skills/auto-ticket/SKILL.md skills/auto-ticket/autonomous-contract.md; do
     base=$(grep -m1 '^{"ccmagic": ' "$ROOT/$f")
-    plain=$(awk '$0 == "<!-- ccmagic:plain-delta -->" { b = 1 } $0 == "<!-- /ccmagic:plain-delta -->" { b = 0 } b && /^\{"ccmagic": /' "$ROOT/$f")
+    plain=$(grep '^{"ccmagic": .*"spec_delta"' "$ROOT/$f")
     [ "$plain" = "${base%\}\}}$frag}}" ] || missing+=" $f:plain-template"
-    strip_spec_only "$ROOT/$f" | grep '"spec_delta"' >/dev/null && missing+=" $f:key-outside-block"
+    n=$(grep -c '^{"ccmagic": .*"spec_delta"' "$ROOT/$f"); [ "$n" = 1 ] || missing+=" $f:templates:$n"
+    grep -qF '**Only when the base has `openspec/specs/`' "$ROOT/$f" || missing+=" $f:condition"
   done
   # The work agent and the contract's handshake name the line; the hook accepts it.
   grep -qF 'spec_delta: none' "$ROOT/agents/auto-work.md" || missing+=" auto-work"
   # shellcheck source=hooks/lib-handshake.sh
-  printf 'x\nstatus: done\nreason: r\nfollow_ups: []\nspec_delta: none\n' | (. "$HOOKS/lib-handshake.sh"; ccm_handshake_problem "done needs-human") | grep . && missing+=" hook"
+  printf 'x\nstatus: done\nreason: r\nfollow_ups: []\nspec_delta: none\n' | (. "$HOOKS/lib-handshake.sh"; ccm_handshake_problem "done needs-human" "") | grep . && missing+=" hook"
   check "${missing# }" ""
 }
 
 # The standalone skills are not on any ticket path: no ticket-path skill,
 # agent, hook, script, or the Cyrus deployment doc names them or the script
-# they bring, and none of them existed at the baseline (RV-84).
+# they bring.
 skills_standalone_not_on_ticket_path() {
   local name f pat hits=
   local paths=(skills/auto-ticket skills/work-ticket skills/finish-ticket skills/review-ticket skills/pr-feedback
-    skills/validate skills/review skills/push skills/pr agents hooks bin/ccm-openspec-scope bin/ccm-spec-block
-    bin/ccm-finish-guard docs/cyrus-deployment.md)
-  git -C "$ROOT" rev-parse -q --verify "$SPEC_BASELINE^{commit}" >/dev/null || { echo "    baseline $SPEC_BASELINE is not in this clone (CI needs fetch-depth: 0)"; return 1; }
-  for name in "${STANDALONE_SKILLS_SINCE_BASELINE[@]}" "${STANDALONE_SCRIPTS_SINCE_BASELINE[@]}"; do
+    skills/validate skills/review skills/push skills/pr agents hooks bin/ccm-finish-guard docs/cyrus-deployment.md)
+  for name in spec-baseline propose spec-polish ccm-baseline-check ccm-openspec-check; do
     if [ -d "$ROOT/skills/$name" ] || [ ! -e "$ROOT/bin/$name" ]; then
-      git -C "$ROOT" cat-file -e "$SPEC_BASELINE:skills/$name" 2>/dev/null && hits+=" $name:at-baseline"
       [ -f "$ROOT/skills/$name/SKILL.md" ] || hits+=" $name:no-skill"
     fi
     # A skill is named as ccmagic:<name> or by its folder: "propose" is also
@@ -5918,8 +4694,8 @@ skills_standalone_not_on_ticket_path() {
   check "${hits# }" ""
 }
 
-# decision_shape: reads a follow-up item as Reeve's decisionShape does
-# (reeve src/findings/batch.ts, RV-221): drops the `needs a decision:` label,
+# decision_shape: reads a follow-up item as an external merge gate's decision
+# parser does: drops the `needs a decision:` label,
 # takes the lettered `A:` or `(A)` markers in order from A, and the
 # recommendation only after the last marker, as `Recommended: <A-F>` or
 # `recommend option <A-F>`, and only when it names one of them. Prints the question, each
@@ -5952,9 +4728,10 @@ decision_shape() {
   ' -- "$1"
 }
 
-# RV-221: a `needs a decision:` follow-up carries concrete lettered options,
-# each with its cost, and a recommendation, in the one-line form Reeve reads,
-# so Reeve shows the owner those options and its auto-decide can answer.
+# A `needs a decision:` follow-up carries concrete lettered options, each with
+# its cost, and a recommendation, in the one-line form an external merge gate
+# reads, so the gate shows the owner those options and its auto-decide can
+# answer.
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_decision_follow_up_form() {
   local c=$ROOT/skills/auto-ticket/autonomous-contract.md r=$ROOT/skills/review-ticket/SKILL.md missing='' ex form
@@ -5964,7 +4741,7 @@ skills_decision_follow_up_form() {
   grep -F '**Decision follow-ups**' "$r" | qgrep -F "$form" || missing+=" review:form"
   qgrep -F "${form/\[\{severity\}\] /}" "$ROOT/skills/pr-feedback/SKILL.md" || missing+=" feedback:form"
   qgrep -F 'lettered options `A:` and `B:` each with `(cost: ...)`, and `Recommended: {letter}. {why}`' "$ROOT/agents/auto-review.md" || missing+=" agent:form"
-  qgrep -F 'Reeve builds its decision question from that text alone' "$ROOT/skills/auto-ticket/follow-up-record.md" || missing+=" record:reeve"
+  qgrep -F 'The gate builds its decision question from that text alone' "$ROOT/skills/auto-ticket/follow-up-record.md" || missing+=" record:gate"
   qgrep -F 'When the item gives its options and recommendation (contract §11, *Decision follow-ups*), use those' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:filed"
   qgrep -F 'in the §11 *Decision follow-ups* form' "$c" || missing+=" contract:file_followup"
   # The work step: a fix pass's decision decline and its own decision items (review of PR #134, item 1).
@@ -5979,23 +4756,23 @@ skills_decision_follow_up_form() {
   local pv mv
   pv=$(jq -r '.version // "null"' "$ROOT/.claude-plugin/plugin.json"); mv=$(jq -r '.plugins[0].version // "null"' "$ROOT/.claude-plugin/marketplace.json")
   [ "$pv" != null ] && [ "$pv" = "$mv" ] || missing+=" version-mismatch:$pv/$mv"
-  # The rules Reeve's parser depends on.
+  # The rules the gate's parser depends on.
   for k in 'never "make the change" or "keep the current behavior" alone' 'keep the item under 500 characters' 'the word "recommend" only in the `Recommended:` part' \
-    'with `C:` and `D:` only for real extra options and never `E:` or later' 'Reeve reads any capital A to F after the start, a space, `(`, `;`, or `,`' 'not `plan B: slower` or `see (B) above`'; do
+    'with `C:` and `D:` only for real extra options and never `E:` or later' 'a merge gate may read any capital A to F after the start, a space, `(`, `;`, or `,`' 'not `plan B: slower` or `see (B) above`'; do
     grep -F '**Decision follow-ups**' "$r" | qgrep -F "$k" || missing+=" review:rule[$k]"
   done
-  for k in '"Make the change", "fix it", or "keep the current behavior" alone is not an option' 'under 500 characters (Reeve keeps the first 600)' \
-    'Reeve reads any capital A to F that follows the start of the text, a space, `(`, `;`, or `,` (with an optional `(` before the letter) and is followed by `)` or `:` and a space as an option marker' \
+  for k in '"Make the change", "fix it", or "keep the current behavior" alone is not an option' 'under 500 characters (a merge gate may keep only the first 600)' \
+    'A reader such as a merge gate reads any capital A to F that follows the start of the text, a space, `(`, `;`, or `,` (with an optional `(` before the letter) and is followed by `)` or `:` and a space as an option marker' \
     '(`plan B is slower`, not `plan B: slower` or `see (B) above`)' 'Add `C:` and `D:` only for real extra options, never `E:` or later.' 'writes `{why}` the same way'; do
     section "$c" '^## 11\. Finding policy' '^## 12' | qgrep -F "$k" || missing+=" contract:rule[$k]"
   done
-  # The release, and its install order: Reeve keeps 600 characters first.
-  for k in "Upgrade Reeve first" "only after Reeve's change for RV-221 (devondragon/reeve#371) is deployed there" \
+  # The release, and its install order: the gate keeps 600 characters first.
+  for k in "Upgrade the external merge gate first" "only after its change for longer follow-up items is deployed there" \
     'shows the item'"'"'s options with no recommendation' 'drops the closing parenthesis of the last option'"'"'s `(cost: ...)`' 'When `B:` starts past 300, it shows its two generic options'; do
     section "$ROOT/CHANGELOG.md" '^## \[3\.35\.0\]' '^## \[3\.34\.0\]' | qgrep -F "$k" || missing+=" changelog[$k]"
   done
   [ "$(printf '%s\n' 3.35.0 "$pv" | sort -V | head -1)" = 3.35.0 ] || missing+=" version-old:$pv"
-  # The contract's example is one line under 500 characters that Reeve reads
+  # The contract's example is one line under 500 characters that the gate reads
   # as a question with three options, each with its cost, and a recommendation.
   ex=$(section "$c" '^\*\*Decision follow-ups\.\*\*' '^\*\*The review verdict' | awk '/^```text$/ { inb = 1; next } inb && /^```$/ { exit } inb')
   [ "$(printf '%s\n' "$ex" | wc -l | tr -d ' ')" = 1 ] || missing+=" example:lines"
@@ -6009,10 +4786,10 @@ C: build the index once at startup and require a restart after edits (cost: stal
 Recommended: A"
 }
 
-# The parser the test above uses reads items as Reeve does: a generic or
+# The parser the test above uses reads items as the gate does: a generic or
 # unlettered item has no options, a recommendation must name an option, and
 # an option keeps its own parentheses.
-skills_decision_shape_reads_as_reeve() {
+skills_decision_shape_parser() {
   check "$(decision_shape 'needs a decision: Cache the tree? A: cache per tick; B: read every time. Recommended: B, reads are cheap')" \
     "Cache the tree?
 A: cache per tick
@@ -6026,7 +4803,7 @@ Recommended: none"
   check "$(decision_shape 'Pick one: A: keep; B: drop. Recommended: D' | tail -1)" "Recommended: none"
   check "$(decision_shape 'needs a decision: [High] every request reloads the index; make the change or keep it')" ""
   check "$(decision_shape 'Plan A: do it all')" ""
-  # An empty option gives no shape, as in Reeve.
+  # An empty option gives no shape, as in the gate's parser.
   check "$(decision_shape 'Which? A: ; B: y. Recommended: B')" ""
   check "$(decision_shape 'Retry? A: keep the backoff recommended a while ago (cost: none). B: drop it (cost: load). Recommended: B. Load matters.')" "Retry?
 A: keep the backoff recommended a while ago (cost: none)
@@ -6050,7 +4827,7 @@ fu_decision() {
 }
 
 # fu_change: a follow-up with no open decision: one finding, a goal, a change
-# naming the file, what is out of scope, and acceptance criteria (RV-175).
+# naming the file, what is out of scope, and acceptance criteria.
 fu_change() {
   # shellcheck disable=SC2016 # literal backticks
   printf '%s\n' 'Raised by the review step on PR #7 (ENG-1).' '' \
@@ -6073,7 +4850,7 @@ followup_decision_shape_passes() {
     '- A: Yes (for: clients use it; against: two paths)' '- B: No (for: one path; against: a breaking change)' \
     'Recommended: B. Nothing calls it.' 'Follow-up key: AuthGuard.canActivate' | sed 's/$/\r/')
   check "$RC,$(jqval .questions),$(fu_rules)" "0,2,"
-  # An option may leave out for: when its source item stated none (Step 6, RV-221).
+  # An option may leave out for: when its source item stated none (Step 6).
   fu_check < <(fu_decision | sed 's/^- B: Reword the rule to exclude it (for: no code change; against:/- B: Reword the rule to exclude it (against:/')
   check "$RC,$(fu_rules)" "0,"
 }
@@ -6108,7 +4885,7 @@ followup_change_shape_passes() {
 
 # A description in the shape before 3.31.0 fails the new rules, and passes with
 # an old-shape warning only as a carried-over description, so an earlier run's
-# draft is still filed as it is (RV-175).
+# draft is still filed as it is.
 followup_change_old_shape() {
   fu_check < <(fu_change_old)
   check "$RC,$(jqval .old_shape),$(fu_rules)" "1,true,goal-missing,scope-missing"
@@ -6245,7 +5022,7 @@ skills_auto_ticket_follow_up_shapes() {
   local f="$ROOT/skills/auto-ticket/SKILL.md" missing='' ex shapes=''
   grep -qF '`Needs Decision`' "$f" || missing+=" decision-state"
   grep -qF '`## Acceptance criteria`' "$f" || missing+=" criteria"
-  # RV-175: a change follow-up carries a goal and what is out of scope, and an
+  # A change follow-up carries a goal and what is out of scope, and an
   # earlier run's draft in the old shape is checked with --carried-over.
   grep -qF '`Goal: <one sentence>`' "$f" || missing+=" goal"
   grep -qF '`## Out of scope`' "$f" || missing+=" out-of-scope"
@@ -6287,7 +5064,7 @@ skills_criterion_out_of_scope() {
 # After a push that followed the PR description, the orchestrator compares
 # the commits since with the description and edits only the lines they made
 # false or the changes it does not mention, once before finish and before a
-# park's note; a failed edit is never a park (reeve-dashboard PR #165, 3.32.0).
+# park's note; a failed edit is never a park (a dashboard repository's PR #165, 3.32.0).
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_pr_description_refresh() {
   local a="$ROOT/skills/auto-ticket/SKILL.md" c="$ROOT/skills/auto-ticket/autonomous-contract.md"
@@ -6326,7 +5103,7 @@ skills_pr_description_refresh() {
   check "${missing# }" ""
 }
 
-# ---- ccm-baseline-check and /ccmagic:spec-baseline (RV-84) ------------------
+# ---- ccm-baseline-check and /ccmagic:spec-baseline --------------------------
 
 BASELINE_FIXTURE=$ROOT/tests/fixtures/baseline
 BASELINE_EV=docs/openspec-baseline.md
@@ -6491,7 +5268,7 @@ baseline_personal_identifier() {
 }
 
 # shellcheck disable=SC2016 # literal backticks in the spec markdown
-baseline_characters_reeve_rewrites() {
+baseline_characters_rewritten_in_tickets() {
   bl_repo
   bedit openspec/specs/counting/spec.md 's/or at 0 when none is given/or at 0 \& when none is given/; s/^- \*\*THEN\*\* its value is 0$/- **THEN** its value is `0`/; s/^- \*\*WHEN\*\* the count is 1$/- **WHEN** the count is <2 and @1/'
   bcheck
@@ -6660,11 +5437,11 @@ skills_spec_baseline_workflow() {
   grep -qF 'Baseline commit: <40-hex SHA>' "$ROOT/bin/ccm-baseline-check" || missing+=" script-format"
   grep -qF '`/ccmagic:spec-baseline' "$ROOT/README.md" || missing+=" readme"
   grep -qF '/ccmagic:spec-baseline' "$ROOT/skills/help/SKILL.md" || missing+=" help"
-  grep -qF 'RV-84' "$ROOT/CHANGELOG.md" || missing+=" changelog"
+  grep -qF '/ccmagic:spec-baseline [--capability <name>] [--check]' "$ROOT/CHANGELOG.md" || missing+=" changelog"
   check "${missing# }" ""
 }
 
-# ---- ccm-propose-check and /ccmagic:propose (RV-99) ---------------------------
+# ---- ccm-openspec-check and /ccmagic:propose --------------------------------
 
 PROPOSE_FIXTURE=$ROOT/tests/fixtures/propose
 PC=openspec/changes/add-reset
@@ -6679,7 +5456,7 @@ pr_repo() {
   git checkout -q -b feat/add-reset
 }
 
-pcheck() { run "$BIN/ccm-propose-check" "$@"; }
+pcheck() { run "$BIN/ccm-openspec-check" "$@"; }
 prules() { jq -r '[.findings[].rule] | unique | join(",")' <<<"$OUT"; }
 
 propose_fixture_is_clean() {
@@ -6720,13 +5497,13 @@ propose_changed_path_outside_change() {
 propose_change_name() {
   pr_repo
   local n
-  for n in Add-Totals add_totals sync-linear add-as-refine-flag user-profiles; do
+  for n in Add-Totals add_totals sync-linear; do
     cp -R "$PC" "openspec/changes/$n"
   done
   command rm -rf "$PC"
-  pcheck Add-Totals add_totals sync-linear add-as-refine-flag user-profiles
-  check "$RC,$(prules),$(jqval '[.findings[] | select(.rule == "change-name")] | length')" "1,change-name,5"
-  check "$(jqval '.findings[] | select(.file | endswith("/sync-linear")) | .message')" "change sync-linear holds linear, which Reeve refuses in a change name"
+  pcheck Add-Totals add_totals sync-linear
+  check "$RC,$(prules),$(jqval '[.findings[] | select(.rule == "change-name")] | length')" "1,change-name,2"
+  check "$(jqval '.findings[] | select(.file | endswith("/add_totals")) | .message')" "change add_totals is not lower-case kebab-case"
   # A name that is not a plain folder name is a usage error.
   pcheck ../add-reset
   check "$RC" "4"
@@ -6767,23 +5544,6 @@ propose_meta() {
   pcheck add-reset
   check "$RC,$(prules),$(jqval '.findings[0].message')" '1,meta,the file has no "schema: spec-driven" line'
   printf 'schema: "spec-driven"  # the default\ncreated: 2026-10-12\ngoal: reset\nskip_specs: false\n' >|"$PC/.openspec.yaml"
-  pcheck add-reset
-  check "$RC,$(prules)" "0,"
-}
-
-# pad_yaml BYTES: a .openspec.yaml of exactly BYTES bytes, the schema line
-# then one comment line of x padding.
-pad_yaml() { printf 'schema: spec-driven\n# %s\n' "$(printf '%*s' "$(($1 - 23))" '' | tr ' ' x)"; }
-
-# Reeve's planner refuses repository YAML over 64 KB (REPO_YAML_MAX_BYTES).
-propose_meta_over_64kb() {
-  pr_repo
-  pad_yaml 65537 >|"$PC/.openspec.yaml"
-  check "$(wc -c <"$PC/.openspec.yaml" | tr -d ' ')" "65537"
-  pcheck add-reset
-  check "$RC,$(prules),$(jqval '.findings[0].line'),$(jqval '.findings[0].message')" \
-    "1,meta,0,the file is larger than 64 KB, more than Reeve parses"
-  pad_yaml 65536 >|"$PC/.openspec.yaml"
   pcheck add-reset
   check "$RC,$(prules)" "0,"
 }
@@ -6857,11 +5617,10 @@ pr_reset() { command rm -rf "$PC" && cp -R "$PROPOSE_FIXTURE/$PC" "$PC"; }
 
 propose_capability_name_and_skip_specs() {
   pr_repo
-  mkdir -p "$PC/specs/re_setting" "$PC/specs/identity/user-auth"
+  mkdir -p "$PC/specs/re_setting"
   cp "$PC/specs/resetting/spec.md" "$PC/specs/re_setting/spec.md"
-  cp "$PC/specs/resetting/spec.md" "$PC/specs/identity/user-auth/spec.md"
   pcheck add-reset
-  check "$RC,$(prules),$(jqval '[.findings[].file] | join(" ")')" "1,capability-name,$PC/specs/identity/user-auth/spec.md $PC/specs/re_setting/spec.md"
+  check "$RC,$(prules),$(jqval '[.findings[].file] | join(" ")')" "1,capability-name,$PC/specs/re_setting/spec.md"
   pr_reset
   printf 'schema: spec-driven\nskip_specs: true\n' >|"$PC/.openspec.yaml"
   pcheck add-reset
@@ -6894,29 +5653,6 @@ propose_unreadable_and_usage() {
   check "$RC,$(jqval .unreadable)" "3,not inside a git repository"
 }
 
-propose_probe_reeve() {
-  pr_repo
-  local fake=$T/fakereeve
-  mkdir -p "$fake"
-  if ! command -v reeve >/dev/null 2>&1; then
-    env -u REEVE_CLI -u REEVE_CONFIG -u LINEAR_API_KEY -u ANTHROPIC_API_KEY "$BIN/ccm-propose-check" --probe-reeve >"$T/probe"
-    check "$(jq -c . "$T/probe")" '{"cli":null,"repo":"acme/app","grade":false,"missing":["reeve","REEVE_CONFIG","LINEAR_API_KEY","ANTHROPIC_API_KEY"]}'
-    OUT=$(env -u REEVE_CONFIG -u LINEAR_API_KEY -u ANTHROPIC_API_KEY REEVE_CLI="npx tsx /r/src/cli.ts" "$BIN/ccm-propose-check" --probe-reeve)
-    check "$(jqval .cli),$(jqval '.missing | join(" ")')" "npx tsx /r/src/cli.ts,REEVE_CONFIG LINEAR_API_KEY ANTHROPIC_API_KEY"
-  fi
-  printf '#!/bin/sh\nexit 0\n' >"$fake/reeve" && chmod +x "$fake/reeve"
-  echo 'linear: {}' >"$T/reeve.yml"
-  OUT=$(PATH="$fake:$PATH" REEVE_CONFIG=$T/reeve.yml LINEAR_API_KEY=k ANTHROPIC_API_KEY=k "$BIN/ccm-propose-check" --probe-reeve)
-  check "$(jq -c . <<<"$OUT")" '{"cli":"reeve","repo":"acme/app","grade":true,"missing":[]}'
-  [[ $OUT != *'"k"'* ]] || { echo "    a key value is printed"; return 1; }
-  # Without REEVE_CONFIG, reeve.yml at the repository root is the config.
-  echo 'linear: {}' >reeve.yml
-  OUT=$(env -u REEVE_CONFIG PATH="$fake:$PATH" LINEAR_API_KEY=k ANTHROPIC_API_KEY=k "$BIN/ccm-propose-check" --probe-reeve)
-  check "$(jqval .grade)" "true"
-  pcheck --probe-reeve add-reset
-  check "$RC" "4"
-}
-
 skills_propose_write_grants() {
   local f=$ROOT/skills/propose/SKILL.md tools writes
   tools=$(awk 'NR > 1 && /^---$/ { exit } /^allowed-tools:/ { sub(/^allowed-tools:[ ]*/, ""); print }' "$f")
@@ -6928,188 +5664,27 @@ skills_propose_write_grants() {
   [[ $tools != *"gh pr merge"* && $tools != *"gh:*"* && $tools != *"git push --force"* ]] || { echo "    merge or force-push grant"; return 1; }
 }
 
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_propose_workflow() {
   local d=$ROOT/skills/propose missing=
   grep -qF '**Stop 1.**' "$d/SKILL.md" || missing+=" stop1"
   grep -qF '**Stop 2.**' "$d/SKILL.md" || missing+=" stop2"
   grep -qF 'openspec validate' "$d/SKILL.md" && grep -qF -- '--strict --no-interactive' "$d/SKILL.md" || missing+=" validate"
-  grep -qF 'openspec render --dir . --change' "$d/SKILL.md" || missing+=" render"
-  grep -qF 'REEVE_CLI' "$d/SKILL.md" || missing+=" reeve-cli"
-  grep -qF 'ccm-propose-check' "$d/SKILL.md" || missing+=" check"
+  grep -qF 'Extension point `propose.check`' "$d/SKILL.md" || missing+=" anchor-check"
+  grep -qF 'Extension point `propose.after-write`' "$d/SKILL.md" || missing+=" anchor-after-write"
+  grep -qF 'ccm-openspec-check' "$d/SKILL.md" || missing+=" check"
   grep -qF 'Never merge' "$d/SKILL.md" || missing+=" never-merge"
   grep -qF '## Coverage' "$d/change-format.md" || missing+=" coverage"
   grep -qF 'new-capability-purpose' "$d/change-format.md" || missing+=" purpose"
   grep -qF 'actionability' "$d/ticket-format.md" || missing+=" rubric"
   grep -qF '`/ccmagic:propose' "$ROOT/README.md" || missing+=" readme"
-  grep -qF 'ccm-propose-check' "$ROOT/README.md" || missing+=" readme-script"
+  grep -qF 'ccm-openspec-check' "$ROOT/README.md" || missing+=" readme-script"
   grep -qF '/ccmagic:propose' "$ROOT/skills/help/SKILL.md" || missing+=" help"
-  grep -qF 'RV-99' "$ROOT/CHANGELOG.md" || missing+=" changelog"
+  grep -qF '`/ccmagic:propose <input>`' "$ROOT/CHANGELOG.md" || missing+=" changelog"
   check "${missing# }" ""
 }
 
-# ---- ccm-spec-polish and /ccmagic:spec-polish (RV-90) -----------------------
-
-SP=openspec/changes/add-reset
-# The files hash Reeve's polishFilesHash (src/openspec/polish.ts) gives the
-# propose fixture's add-reset on disk, computed with Reeve on 2026-10-15. A
-# change to the hash rule on either side breaks this check.
-SP_FIXTURE_HASH=00da6621ca4335ca
-
-sp() { run "$BIN/ccm-spec-polish" "$@"; }
-
-specpolish_hash_matches_reeve() {
-  pr_repo
-  # design.md and the record itself are not hashed.
-  echo design >"$SP/design.md"
-  sp hash add-reset
-  check "$RC,$(jqval .files_hash),$(jqval '.files | keys | join(" ")')" \
-    "0,$SP_FIXTURE_HASH,.openspec.yaml proposal.md specs/counting/spec.md specs/resetting/spec.md tasks.md"
-  echo 'polish: {}' >"$SP/.reeve.yml"
-  sp hash add-reset
-  check "$(jqval .files_hash)" "$SP_FIXTURE_HASH"
-  # A symlinked spec.md or capability folder is never hashed; a dot-named capability is.
-  mkdir -p "$T/elsewhere/linked" && echo s >"$T/elsewhere/linked/spec.md"
-  ln -s "$T/elsewhere/linked" "$SP/specs/linked"
-  ln -s "$T/elsewhere/linked/spec.md" "$SP/specs/counting/spec.md.lnk"
-  sp hash add-reset
-  check "$(jqval .files_hash)" "$SP_FIXTURE_HASH"
-  mkdir -p "$SP/specs/.dotted" && echo d >"$SP/specs/.dotted/spec.md"
-  sp hash add-reset
-  check "$(jqval '.files | has("specs/.dotted/spec.md")')" "true"
-  command rm -rf "$SP/specs/.dotted" "$SP/specs/linked" "$SP/specs/counting/spec.md.lnk"
-  # A tasks.md edit changes it.
-  echo '' >>"$SP/tasks.md"
-  sp hash add-reset
-  [ "$(jqval .files_hash)" != "$SP_FIXTURE_HASH" ]
-}
-
-# A symlinked kept file is a blob of its target's path in git, so Reeve never
-# counts the change as polished: hash lists it, write refuses, check is malformed.
-specpolish_symlinked_kept_file() {
-  pr_repo
-  mkdir -p "$T/elsewhere"
-  command cp -f "$SP/specs/resetting/spec.md" "$T/elsewhere/spec.md"
-  command rm -f "$SP/specs/resetting/spec.md"
-  ln -s "$T/elsewhere/spec.md" "$SP/specs/resetting/spec.md"
-  sp hash add-reset
-  check "$RC,$(jq -c .links <<<"$OUT"),$(jqval '.files | has("specs/resetting/spec.md")')" '0,["specs/resetting/spec.md"],false'
-  sp write add-reset 3 2 abcd1234abcd1234
-  check "$RC,$(jqval .unreadable),$([ -e "$SP/.reeve.yml" ] && echo written || echo none)" \
-    "3,kept file specs/resetting/spec.md is a symlink, which a polish record cannot cover,none"
-  sp check add-reset
-  check "$RC,$(jqval .status)" "1,none"
-  printf 'polish:\n  rounds: 3\n  clean_rounds: 2\n  files_hash: %s\n  rubric_hash: r\n' "$SP_FIXTURE_HASH" >"$SP/.reeve.yml"
-  sp check add-reset
-  check "$RC,$(jqval .status),$(jqval .reason)" "1,malformed,a kept file is a symlink: specs/resetting/spec.md"
-  # Two links, joined in path order.
-  command cp -f "$SP/tasks.md" "$T/elsewhere/tasks.md"
-  command rm -f "$SP/tasks.md"
-  ln -s "$T/elsewhere/tasks.md" "$SP/tasks.md"
-  sp hash add-reset
-  check "$RC,$(jq -c .links <<<"$OUT")" '0,["specs/resetting/spec.md","tasks.md"]'
-  sp check add-reset
-  check "$(jqval .reason)" "a kept file is a symlink: specs/resetting/spec.md, tasks.md"
-  # A symlinked capability folder is not a kept file, so it is no link.
-  command rm -f "$SP/tasks.md" "$SP/specs/resetting/spec.md" "$SP/.reeve.yml"
-  command cp -f "$T/elsewhere/tasks.md" "$SP/tasks.md"
-  command cp -f "$T/elsewhere/spec.md" "$SP/specs/resetting/spec.md"
-  mkdir -p "$T/elsewhere/linked" && echo s >"$T/elsewhere/linked/spec.md"
-  ln -s "$T/elsewhere/linked" "$SP/specs/linked"
-  sp hash add-reset
-  check "$RC,$(jq -c .links <<<"$OUT"),$(jqval .files_hash)" "0,[],$SP_FIXTURE_HASH"
-  sp write add-reset 3 2 abcd1234abcd1234
-  sp check add-reset
-  check "$RC,$(jqval .status)" "0,polished"
-}
-
-specpolish_write_and_check() {
-  pr_repo
-  sp check add-reset
-  check "$RC,$(jqval .status)" "1,none"
-  sp write add-reset 4 2 abcd1234abcd1234
-  check "$RC,$(jqval .files_hash),$(jqval .rounds),$(jqval .clean_rounds)" "0,$SP_FIXTURE_HASH,4,2"
-  check "$(cat "$SP/.reeve.yml")" "$(printf 'polish:\n  rounds: 4\n  clean_rounds: 2\n  files_hash: %s\n  rubric_hash: abcd1234abcd1234' "$SP_FIXTURE_HASH")"
-  sp check add-reset
-  check "$RC,$(jqval .status),$(jqval .files_match)" "0,polished,true"
-  # An edit after the record makes it stale.
-  echo '' >>"$SP/proposal.md"
-  sp check add-reset
-  check "$RC,$(jqval .status),$(jqval .files_match)" "1,stale,false"
-  # Fewer than two clean rounds did not converge, whatever the files.
-  sp write add-reset 6 1 abcd1234abcd1234
-  sp check add-reset
-  check "$RC,$(jqval .status)" "1,unconverged"
-}
-
-specpolish_check_malformed() {
-  pr_repo
-  local body want
-  while IFS='|' read -r body want; do
-    printf '%b' "$body" >"$SP/.reeve.yml"
-    sp check add-reset
-    check "$RC,$(jqval .status),$(jqval .reason)" "1,malformed,$want"
-  done <<'EOF2'
-other: 1\n|the file has no polish mapping
-polish:\n  rounds: 0\n  clean_rounds: 0\n  files_hash: 0123456789abcdef\n  rubric_hash: r\n|polish.rounds is not a whole number of at least 1
-polish:\n  rounds: 2\n  clean_rounds: 3\n  files_hash: 0123456789abcdef\n  rubric_hash: r\n|polish.clean_rounds is not a whole number between 0 and polish.rounds
-polish:\n  rounds: 2\n  clean_rounds: 2\n  files_hash: ABC\n  rubric_hash: r\n|polish.files_hash is not 16 lowercase hex characters
-polish:\n  rounds: 2\n  clean_rounds: 2\n  files_hash: 0123456789abcdef\n|polish.rubric_hash is missing
-polish:\n  rounds: 1234567890\n  clean_rounds: 2\n  files_hash: 0123456789abcdef\n  rubric_hash: r\n|polish.rounds is not a whole number of at least 1
-polish:\n  # a comment\n  rounds: 2\n  clean_rounds: 2\n  files_hash: 0123456789abcdef\n  rubric_hash: r\n|the record holds a line outside the form ccm-spec-polish write produces
-polish:\n  rounds: 2\n  clean_rounds: 1\n  clean_rounds: 2\n  files_hash: 0123456789abcdef\n  rubric_hash: r\n|the record repeats clean_rounds:
-EOF2
-}
-
-specpolish_usage_and_unreadable() {
-  pr_repo
-  sp write add-reset 0 0 r
-  check "$RC" "4"
-  sp write add-reset 2 3 r
-  check "$RC" "4"
-  sp write add-reset 2 2 'bad hash'
-  check "$RC" "4"
-  sp write add-reset 1234567890 2 r
-  check "$RC" "4"
-  # A record that is a symlink is never written through.
-  ln -s ../../../outside.txt "$SP/.reeve.yml"
-  sp write add-reset 2 2 r
-  check "$RC,$([ -e outside.txt ] && echo written || echo untouched)" "3,untouched"
-  command rm -f "$SP/.reeve.yml"
-  sp hash ../add-reset
-  check "$RC" "4"
-  sp nope add-reset
-  check "$RC" "4"
-  sp hash no-such-change
-  check "$RC,$(jqval .unreadable)" "3,no change folder openspec/changes/no-such-change"
-  [ ! -e openspec/changes/no-such-change ]
-}
-
-specpolish_preflight() {
-  pr_repo
-  sp preflight add-reset
-  check "$RC,$(jqval .ok),$(jqval .base)" "0,true,main"
-  sp preflight add_reset
-  check "$RC,$(jqval '[.findings[].rule] | join(",")')" "1,change-name,no-change-folder"
-  # Once the change is on the default branch, Reeve has planned it.
-  gcommit 'docs(openspec): propose add-reset'
-  git checkout -q main && git merge -q --ff-only feat/add-reset
-  sp preflight add-reset
-  check "$RC,$(jqval '[.findings[].rule] | join(",")')" "1,planned"
-  sp preflight --base nope add-reset
-  check "$RC" "3"
-}
-
-specpolish_record_passes_openspec_and_propose_check() {
-  pr_repo
-  sp write add-reset 3 2 abcd1234abcd1234
-  pcheck add-reset
-  check "$RC,$(prules)" "0,"
-  if ! command -v openspec >/dev/null 2>&1; then
-    echo "    skipped the validate half: openspec CLI not on PATH (CI installs @fission-ai/openspec@1.14.1)"
-    return 0
-  fi
-  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate add-reset --strict --no-interactive >"$T/validate" 2>&1 || { sed 's/^/    /' "$T/validate"; return 1; }
-}
+# ---- /ccmagic:spec-polish ----------------------------------------------------
 
 skills_spec_polish_write_grants() {
   local f=$ROOT/skills/spec-polish/SKILL.md tools writes
@@ -7121,42 +5696,42 @@ skills_spec_polish_write_grants() {
   [[ $tools != *"gh pr merge"* && $tools != *"gh:*"* && $tools != *"--force"* ]] || { echo "    merge or force-push grant"; return 1; }
 }
 
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_spec_polish_workflow() {
   local d=$ROOT/skills/spec-polish missing=
   grep -qF '**Final stop.**' "$d/SKILL.md" || missing+=" stop"
   grep -qF 'two consecutive rounds are clean' "$d/SKILL.md" || missing+=" convergence"
   grep -qF 'model: "opus"' "$d/SKILL.md" || missing+=" model"
   grep -qF 'openspec validate <change> --strict --no-interactive' "$d/SKILL.md" || missing+=" validate"
-  grep -qF -- '--grade' "$d/SKILL.md" || missing+=" grade"
-  grep -qF 'ccm-spec-polish" write' "$d/SKILL.md" || missing+=" write"
-  grep -qF 'ccm-spec-polish" preflight' "$d/SKILL.md" || missing+=" preflight"
-  grep -qF '# polish: polished:' "$d/SKILL.md" || missing+=" reeve-line"
+  grep -qF 'ccm-openspec-check" <change>' "$d/SKILL.md" || missing+=" check"
+  for k in preflight round record; do
+    grep -qF "Extension point \`polish.$k\`" "$d/SKILL.md" || missing+=" anchor-$k"
+  done
   grep -qF 'Never merge' "$d/SKILL.md" || missing+=" never-merge"
   grep -qF 'List every problem you find, however many' "$d/review-prompt.md" || missing+=" long-list"
   grep -qF 'owner rejected' "$d/review-prompt.md" || missing+=" rejected"
   grep -qF '`/ccmagic:spec-polish' "$ROOT/README.md" || missing+=" readme"
-  grep -qF 'ccm-spec-polish' "$ROOT/README.md" || missing+=" readme-script"
   grep -qF '/ccmagic:spec-polish' "$ROOT/skills/help/SKILL.md" || missing+=" help"
-  grep -qF 'RV-90' "$ROOT/CHANGELOG.md" || missing+=" changelog"
+  grep -qF '`/ccmagic:spec-polish <change>`' "$ROOT/CHANGELOG.md" || missing+=" changelog"
   check "${missing# }" ""
 }
 
-# ---- ccm-spec-delta: a plain ticket's spec delta (RV-100) --------------------
+# ---- ccm-spec-delta: a plain ticket's spec delta -----------------------------
 
 SD_FIXTURE=$ROOT/tests/fixtures/spec-delta
-SDC=openspec/changes/rv-12-count-display
+SDC=openspec/changes/eng-12-count-display
 
 # sd_repo: the propose fixture on main (the counting spec and the active change
 # add-reset, whose delta modifies "Increment"), then a branch holding the
-# plain delta rv-12-count-display (modifying "Count display"), written and not
+# plain delta eng-12-count-display (modifying "Count display"), written and not
 # yet archived, as work-ticket has it before the archive.
 sd_repo() {
   cp -R "$PROPOSE_FIXTURE/." .
   gcommit base
-  git checkout -q -b fix/rv-12
+  git checkout -q -b fix/eng-12
   sd_delta
 }
-sd_delta() { mkdir -p "$SDC" && cp -R "$SD_FIXTURE/rv-12-count-display/." "$SDC/"; }
+sd_delta() { mkdir -p "$SDC" && cp -R "$SD_FIXTURE/eng-12-count-display/." "$SDC/"; }
 sd() { run "$BIN/ccm-spec-delta" "$@"; }
 need_openspec() {
   command -v openspec >/dev/null 2>&1 && return 0
@@ -7166,11 +5741,11 @@ need_openspec() {
 # sd_archive: archive the delta and commit it with a code change, as
 # work-ticket does; SDF is the archive folder.
 sd_archive() {
-  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive rv-12-count-display --yes >"$T/archive" 2>&1 ||
+  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive eng-12-count-display --yes >"$T/archive" 2>&1 ||
     { sed 's/^/    /' "$T/archive"; return 1; }
   echo '// zero reads "no items"' >>src/counter.js
   gcommit 'fix: zero items'
-  SDF=openspec/changes/archive/$(command ls openspec/changes/archive | grep rv-12-count-display)
+  SDF=openspec/changes/archive/$(command ls openspec/changes/archive | grep eng-12-count-display)
 }
 sd_reset() { git checkout -q -- openspec && git clean -qfd -- openspec; }
 # git_state: what a run must leave as it found it: .git (without the index,
@@ -7184,32 +5759,32 @@ git_state() {
 
 specdelta_name_rules() {
   sd_repo
-  sd name RV-12 "Fix the count display for zero items" main
-  check "$RC,$(jqval .name)" "0,rv-12-fix-the-count-display-for-zero"
-  # A word that would put a Cyrus routing marker or "linear" in the name is dropped.
+  sd name ENG-12 "Fix the count display for zero items" main
+  check "$RC,$(jqval .name)" "0,eng-12-fix-the-count-display-for-zero"
+  # Every title word is kept.
   sd name ENG-4 "Sync Linear profiles as refine" main
-  check "$RC,$(jqval .name)" "0,eng-4-sync-as"
+  check "$RC,$(jqval .name)" "0,eng-4-sync-linear-profiles-as-refine"
   sd name '#42' "Fix it" main
   check "$RC,$(jqval .name)" "0,issue-42-fix-it"
   sd name LINEAR-1 "Fix it" main
-  check "$RC,$(jqval .rule)" "1,change-name"
+  check "$RC,$(jqval .name)" "0,linear-1-fix-it"
   # A name an archive folder already holds gets -2, still within 40 characters.
-  mkdir -p openspec/changes/archive/2026-01-01-rv-12-fix-it openspec/changes/archive/2026-01-02-rv-12-a-much-longer-title-for-cut
-  touch openspec/changes/archive/2026-01-01-rv-12-fix-it/proposal.md openspec/changes/archive/2026-01-02-rv-12-a-much-longer-title-for-cut/proposal.md
-  sd name RV-12 "Fix it" main
-  check "$RC,$(jqval .name)" "0,rv-12-fix-it-2"
-  sd name RV-12 "A much longer title for cutting words" main
-  check "$RC,$(jqval .name)" "0,rv-12-a-much-longer-title-for-cutting"
-  sd name RV-12 "A much longer title for cut" main
-  check "$RC,$(jqval .name)" "0,rv-12-a-much-longer-title-for-cut-2"
+  mkdir -p openspec/changes/archive/2026-01-01-eng-12-fix-it openspec/changes/archive/2026-01-02-eng-12-a-much-longer-title-for-cut
+  touch openspec/changes/archive/2026-01-01-eng-12-fix-it/proposal.md openspec/changes/archive/2026-01-02-eng-12-a-much-longer-title-for-cut/proposal.md
+  sd name ENG-12 "Fix it" main
+  check "$RC,$(jqval .name)" "0,eng-12-fix-it-2"
+  sd name ENG-12 "A much longer title for cutting words" main
+  check "$RC,$(jqval .name)" "0,eng-12-a-much-longer-title-for-cutting"
+  sd name ENG-12 "A much longer title for cut" main
+  check "$RC,$(jqval .name)" "0,eng-12-a-much-longer-title-for-cut-2"
   sd name rv "x" main
   check "$RC" "4"
   # A title that starts with a dash is a title, and "--" ends the flags.
-  sd name RV-12 "-1 shown as negative" main
-  check "$RC,$(jqval .name)" "0,rv-12-1-shown-as-negative"
-  sd name -- RV-12 "--verbose flag ignored" main
-  check "$RC,$(jqval .name)" "0,rv-12-verbose-flag-ignored"
-  # A key Reeve's change-name rule refuses fails that rule, exit 1.
+  sd name ENG-12 "-1 shown as negative" main
+  check "$RC,$(jqval .name)" "0,eng-12-1-shown-as-negative"
+  sd name -- ENG-12 "--verbose flag ignored" main
+  check "$RC,$(jqval .name)" "0,eng-12-verbose-flag-ignored"
+  # A key that is not kebab-case once lowercased fails change-name, exit 1.
   sd name MY_PROJ-12 "Fix it" main
   check "$RC,$(jqval .rule)" "1,change-name"
 }
@@ -7225,41 +5800,41 @@ specdelta_applies() {
 
 specdelta_collision() {
   sd_repo
-  sd collision rv-12-count-display main
+  sd collision eng-12-count-display main
   check "$RC,$(jqval .pass),$(jq -c .collisions <<<"$OUT")" "0,true,[]"
   # The same requirement as add-reset's delta, in another case, collides.
   printf '\n### Requirement: increment\nThe system SHALL add two.\n\n#### Scenario: Add\n- **WHEN** incremented\n- **THEN** it grows by two\n' >>"$SDC/specs/counting/spec.md"
-  sd collision rv-12-count-display main
+  sd collision eng-12-count-display main
   check "$RC,$(jqval .rule),$(jq -c .collisions <<<"$OUT")" '1,delta-collision,[{"change":"add-reset","capability":"counting","requirement":"increment"}]'
   # Before the folder exists, from stdin; a RENAMED TO name counts too.
-  run "$BIN/ccm-spec-delta" collision --stdin rv-12-other main <<<$'resetting\tReset to zero'
+  run "$BIN/ccm-spec-delta" collision --stdin eng-12-other main <<<$'resetting\tReset to zero'
   check "$RC,$(jqval '.collisions[0].change')" "1,add-reset"
-  run "$BIN/ccm-spec-delta" collision --stdin rv-12-other main <<<$'counting\tCount display'
+  run "$BIN/ccm-spec-delta" collision --stdin eng-12-other main <<<$'counting\tCount display'
   check "$RC" "0"
   sd_reset
   sd_delta
   # shellcheck disable=SC2016 # literal backticks in the delta
   printf '## RENAMED Requirements\n\n- FROM: `### Requirement: Counter start`\n- TO: `### Requirement: Increment`\n' >"$SDC/specs/counting/spec.md"
-  sd collision rv-12-count-display main
+  sd collision eng-12-count-display main
   check "$RC,$(jqval '.collisions[0].requirement')" "1,increment"
 }
 
 specdelta_check_rules() {
   sd_repo
-  sd check --worktree rv-12-count-display main
+  sd check --worktree eng-12-count-display main
   check "$RC,$(jqval .pass),$(jqval '.findings | length')" "0,true,0"
   # Not committed, so HEAD has no folder.
-  sd check rv-12-count-display main
+  sd check eng-12-count-display main
   check "$RC,$(jqval '[.findings[].rule] | unique | join(",")')" "1,files"
   gcommit 'wip: delta'
-  sd check rv-12-count-display main
+  sd check eng-12-count-display main
   check "$RC" "0"
   mkdir -p "$SDC/specs/billing"
   printf '## ADDED Requirements\n\n### Requirement: Bill\nThe system SHALL bill.\n\n#### Scenario: Bill\n- **WHEN** billed\n- **THEN** a bill\n' >"$SDC/specs/billing/spec.md"
-  sed 's/Requirement: Count display/Requirement: Count displays/' "$SD_FIXTURE/rv-12-count-display/specs/counting/spec.md" >"$SDC/specs/counting/spec.md"
+  sed 's/Requirement: Count display/Requirement: Count displays/' "$SD_FIXTURE/eng-12-count-display/specs/counting/spec.md" >"$SDC/specs/counting/spec.md"
   echo '- [ ] 1.1 nothing' >"$SDC/tasks.md"
   printf 'Asked by someone@example.com \xe2\x80\x94 today\n' >>"$SDC/proposal.md"
-  sd check --worktree rv-12-count-display main
+  sd check --worktree eng-12-count-display main
   check "$RC,$(jqval '[.findings[].rule] | unique | join(",")')" "1,capability-new,dash,files,personal-identifier,requirement-not-found"
   sd check --worktree add-reset main
   check "$RC,$(jqval '[.findings[].rule] | index("name-collision") != null')" "1,true"
@@ -7271,20 +5846,20 @@ specdelta_scope_no_openspec_change_is_none() {
   echo '// refactor' >>src/counter.js
   gcommit 'refactor: counter'
   # No openspec CLI is needed outside delta mode.
-  PATH="$ROOT/tests/stubs:/usr/bin:/bin:$(dirname "$(command -v jq)"):$(dirname "$(command -v git)")" sd scope RV-12 main
+  PATH="$ROOT/tests/stubs:/usr/bin:/bin:$(dirname "$(command -v jq)"):$(dirname "$(command -v git)")" sd scope ENG-12 main
   check "$RC,$(jqval .delta),$(jqval .spec_delta),$(jqval .rule)" "0,false,none,null"
   # A new proposal folder alone is not delta mode either, as at the gate.
   mkdir -p openspec/changes/add-thing && echo '# Proposal' >openspec/changes/add-thing/proposal.md
-  sd scope --worktree RV-12 main
+  sd scope --worktree ENG-12 main
   check "$RC,$(jqval .spec_delta)" "0,none"
 }
 
 specdelta_scope_true_archive_passes() {
   need_openspec || return 0
   sd_repo
-  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive rv-12-count-display --yes >"$T/archive" 2>&1
+  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive eng-12-count-display --yes >"$T/archive" 2>&1
   # Uncommitted, with --worktree.
-  sd scope --worktree RV-12 main
+  sd scope --worktree ENG-12 main
   check "$RC,$(jqval .delta),$(jq -c .capabilities <<<"$OUT")" '0,true,["counting"]'
   sd_reset
   sd_delta
@@ -7292,7 +5867,7 @@ specdelta_scope_true_archive_passes() {
   mkdir -p "$T/tmp"
   local before
   before=$(git_state)
-  TMPDIR=$T/tmp sd scope RV-12 main
+  TMPDIR=$T/tmp sd scope ENG-12 main
   check "$RC,$(jqval .spec_delta),$(jqval .folder)" "0,$SDF,$SDF"
   check "$(git_state)" "$before"
   check "$(command ls -A "$T/tmp")" ""
@@ -7303,28 +5878,28 @@ specdelta_scope_file_rules() {
   sd_repo
   sd_archive
   mkdir -p openspec/changes/left-behind && echo '# Proposal' >openspec/changes/left-behind/proposal.md
-  sd scope --worktree RV-12 main; check "$RC,$(jqval .rule)" "1,delta-active"; sd_reset
+  sd scope --worktree ENG-12 main; check "$RC,$(jqval .rule)" "1,delta-active"; sd_reset
   echo 'extra: 1' >>openspec/config.yaml
-  sd scope --worktree RV-12 main; check "$RC,$(jqval .rule)" "1,delta-outside"; sd_reset
-  mkdir -p openspec/changes/archive/2026-01-01-rv-12-other && echo x >openspec/changes/archive/2026-01-01-rv-12-other/proposal.md
-  sd scope --worktree RV-12 main; check "$RC,$(jqval .rule)" "1,delta-folders"; sd_reset
-  sd scope RV-13 main; check "$RC,$(jqval .rule)" "1,delta-name"
+  sd scope --worktree ENG-12 main; check "$RC,$(jqval .rule)" "1,delta-outside"; sd_reset
+  mkdir -p openspec/changes/archive/2026-01-01-eng-12-other && echo x >openspec/changes/archive/2026-01-01-eng-12-other/proposal.md
+  sd scope --worktree ENG-12 main; check "$RC,$(jqval .rule)" "1,delta-folders"; sd_reset
+  sd scope ENG-13 main; check "$RC,$(jqval .rule)" "1,delta-name"
   echo note >"$SDF/notes.txt"
-  sd scope --worktree RV-12 main; check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-content,$SDF/notes.txt"; sd_reset
+  sd scope --worktree ENG-12 main; check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-content,$SDF/notes.txt"; sd_reset
   mkdir -p openspec/specs/billing && echo '# billing' >openspec/specs/billing/spec.md
-  sd scope --worktree RV-12 main; check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-specs,openspec/specs/billing/spec.md"; sd_reset
+  sd scope --worktree ENG-12 main; check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-specs,openspec/specs/billing/spec.md"; sd_reset
   git show main:openspec/specs/counting/spec.md >|openspec/specs/counting/spec.md
-  sd scope --worktree RV-12 main; check "$RC,$(jqval .rule)" "1,delta-specs"; sd_reset
+  sd scope --worktree ENG-12 main; check "$RC,$(jqval .rule)" "1,delta-specs"; sd_reset
   # A spec edit with no archive folder at all.
-  git checkout -q main && git checkout -q -b fix/rv-14
+  git checkout -q main && git checkout -q -b fix/eng-14
   echo 'hand edit' >>openspec/specs/counting/spec.md
-  sd scope --worktree RV-14 main; check "$RC,$(jqval .rule)" "1,delta-folders"; sd_reset
+  sd scope --worktree ENG-14 main; check "$RC,$(jqval .rule)" "1,delta-folders"; sd_reset
   # An archive folder already on the base cannot be edited.
-  mkdir -p openspec/changes/archive/2026-01-01-rv-14-old && echo old >openspec/changes/archive/2026-01-01-rv-14-old/proposal.md
+  mkdir -p openspec/changes/archive/2026-01-01-eng-14-old && echo old >openspec/changes/archive/2026-01-01-eng-14-old/proposal.md
   gcommit 'old archive'
-  git checkout -q main && git merge -q --ff-only fix/rv-14 && git checkout -q fix/rv-14
-  echo edited >>openspec/changes/archive/2026-01-01-rv-14-old/proposal.md
-  sd scope --worktree RV-14 main; check "$RC,$(jqval .rule)" "1,delta-folders"
+  git checkout -q main && git merge -q --ff-only fix/eng-14 && git checkout -q fix/eng-14
+  echo edited >>openspec/changes/archive/2026-01-01-eng-14-old/proposal.md
+  sd scope --worktree ENG-14 main; check "$RC,$(jqval .rule)" "1,delta-folders"
 }
 
 specdelta_scope_collision_and_not_applied() {
@@ -7332,21 +5907,21 @@ specdelta_scope_collision_and_not_applied() {
   sd_repo
   sd_archive
   echo 'hand edit' >>openspec/specs/counting/spec.md
-  sd scope --worktree RV-12 main; check "$RC,$(jqval .rule)" "1,delta-not-applied"; sd_reset
+  sd scope --worktree ENG-12 main; check "$RC,$(jqval .rule)" "1,delta-not-applied"; sd_reset
   # The base gains an unrelated edit to the same spec.md while the PR waits:
   # the replay starts from the merge base, so the branch still passes.
   git checkout -q main
   sed 's/limited to the cap of 100 (a fixed value)\./limited to the cap of 100 (a fixed value), and SHALL reject a negative start./' openspec/specs/counting/spec.md >"$T/spec" && cp "$T/spec" openspec/specs/counting/spec.md
   gcommit 'base: negative start'
-  git checkout -q fix/rv-12
-  sd scope RV-12 main; check "$RC,$(jqval .pass)" "0,true"
+  git checkout -q fix/eng-12
+  sd scope ENG-12 main; check "$RC,$(jqval .pass)" "0,true"
   # A delta that also changes add-reset's requirement collides.
-  git checkout -q main && git checkout -q -b fix/rv-15
-  mkdir -p openspec/changes/rv-15-both/specs/counting
-  { command cat "$SD_FIXTURE/rv-12-count-display/specs/counting/spec.md"; echo
-    sed -n '/^### Requirement: Increment/,/^### Requirement: Count display/p' openspec/specs/counting/spec.md | sed '$d'; } >openspec/changes/rv-15-both/specs/counting/spec.md
-  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive rv-15-both --yes >"$T/archive" 2>&1 || { sed 's/^/    /' "$T/archive"; return 1; }
-  sd scope --worktree RV-15 main
+  git checkout -q main && git checkout -q -b fix/eng-15
+  mkdir -p openspec/changes/eng-15-both/specs/counting
+  { command cat "$SD_FIXTURE/eng-12-count-display/specs/counting/spec.md"; echo
+    sed -n '/^### Requirement: Increment/,/^### Requirement: Count display/p' openspec/specs/counting/spec.md | sed '$d'; } >openspec/changes/eng-15-both/specs/counting/spec.md
+  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive eng-15-both --yes >"$T/archive" 2>&1 || { sed 's/^/    /' "$T/archive"; return 1; }
+  sd scope --worktree ENG-15 main
   check "$RC,$(jqval .rule),$(jqval '.collisions[0].change')" "1,delta-collision,add-reset"
 }
 
@@ -7355,8 +5930,8 @@ specdelta_reopen() {
   sd_repo
   sd_archive
   sd reopen main
-  check "$RC,$(jqval .change),$(jq -c .capabilities <<<"$OUT")" '0,rv-12-count-display,["counting"]'
-  check "$(diff -r "$SD_FIXTURE/rv-12-count-display" "$SDC" && echo same)" "same"
+  check "$RC,$(jqval .change),$(jq -c .capabilities <<<"$OUT")" '0,eng-12-count-display,["counting"]'
+  check "$(diff -r "$SD_FIXTURE/eng-12-count-display" "$SDC" && echo same)" "same"
   check "$(git diff --quiet main -- openspec/specs && echo restored)" "restored"
   check "$([ -e "$SDF" ] || echo gone)" "gone"
   # A correction on a fix pass: the restore brings the committed archive
@@ -7368,13 +5943,13 @@ specdelta_reopen() {
   sd reopen main
   check "$RC" "0"
   check "$(git_state | sed -n 1,2p)" "$(sed -n 1,2p <<<"$before")"
-  sd check --worktree rv-12-count-display main
+  sd check --worktree eng-12-count-display main
   check "$RC" "0"
   # The fix pass edits the delta and archives again; the result passes.
-  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive rv-12-count-display --yes >"$T/archive" 2>&1
+  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive eng-12-count-display --yes >"$T/archive" 2>&1
   mkdir -p "$T/tmp"
   before=$(git_state | sed -n 1,2p)
-  TMPDIR=$T/tmp sd scope --worktree RV-12 main
+  TMPDIR=$T/tmp sd scope --worktree ENG-12 main
   check "$RC,$(jqval .pass)" "0,true"
   check "$(git_state | sed -n 1,2p)" "$before"
   check "$(command ls -A "$T/tmp")" ""
@@ -7382,122 +5957,28 @@ specdelta_reopen() {
 
 specdelta_unreadable_and_usage() {
   sd_repo
-  sd scope RV-12 nope; check "$RC" "3"
-  TMPDIR=$T/missing sd scope RV-12 main; check "$RC,$(jqval .detail)" "3,cannot make a scratch directory under $T/missing"
+  sd scope ENG-12 nope; check "$RC" "3"
+  TMPDIR=$T/missing sd scope ENG-12 main; check "$RC,$(jqval .detail)" "3,cannot make a scratch directory under $T/missing"
   # A directory without write permission stops only a user who is not root:
   # root writes into it anyway (CI runs as a user, a container often as root).
   if [ "$(id -u)" -eq 0 ]; then
     echo "    skipped: the unwritable TMPDIR check, since root can write into a mode 555 directory"
   else
     mkdir -p "$T/ro" && chmod 555 "$T/ro"
-    TMPDIR=$T/ro sd scope RV-12 main; check "$RC" "3"
+    TMPDIR=$T/ro sd scope ENG-12 main; check "$RC" "3"
     chmod 755 "$T/ro"
   fi
   sd frobnicate; check "$RC" "4"
-  sd scope RV-12; check "$RC" "4"
-  sd name RV-12 "x" main --worktree; check "$RC" "4"
+  sd scope ENG-12; check "$RC" "4"
+  sd name ENG-12 "x" main --worktree; check "$RC" "4"
   # A replay that fails is exit 3, not a rule failure.
   mkdir -p "$T/fake" && printf '#!/bin/sh\nexit 1\n' >"$T/fake/openspec" && chmod +x "$T/fake/openspec"
-  mkdir -p openspec/changes/archive/2026-01-01-rv-12-count-display && command mv "$SDC"/* openspec/changes/archive/2026-01-01-rv-12-count-display/
+  mkdir -p openspec/changes/archive/2026-01-01-eng-12-count-display && command mv "$SDC"/* openspec/changes/archive/2026-01-01-eng-12-count-display/
   echo edit >>openspec/specs/counting/spec.md
-  PATH="$T/fake:$PATH" sd scope --worktree RV-12 main; check "$RC" "3"
+  PATH="$T/fake:$PATH" sd scope --worktree ENG-12 main; check "$RC" "3"
 }
 
-# sd_archive_ticket CHANGE: the description Reeve's archiveTicket writes for a
-# requirements approval's archive ticket (src/requirements/approve.ts, RV-121).
-sd_archive_ticket() {
-  # shellcheck disable=SC2016 # literal backticks
-  printf '%s\n' "## $1: archive" '' \
-    "This ticket archives the OpenSpec change $1 in acme/app. It starts after every other ticket of the approval has merged, and needs the spec change pull request merged first." \
-    '' '### Steps' '' \
-    "* Run \`openspec archive $1 --yes\` at the repository root." \
-    '* Open a pull request carrying only the result of that command.' '* Change nothing else.' \
-    '' '### Acceptance criteria' '' \
-    "* openspec/changes/$1 has moved to a dated folder under openspec/changes/archive/." \
-    '* `openspec validate --all --strict --no-interactive` passes.' \
-    "* openspec/specs changed to hold the change's requirements." \
-    '' '### From requirements' '' 'Requirements session 7, draft revision 3.'
-}
-sd_approval() { OUT=$("$BIN/ccm-spec-delta" approval "$@" 2>"$T/stderr") && RC=0 || RC=$?; }
-
-# The archive ticket is recognized by its exact step line naming an active
-# change at the base tip (RV-136).
-specdelta_approval_detects_archive_ticket() {
-  sd_repo
-  sd_approval main < <(sd_archive_ticket add-reset)
-  check "$RC,$(jqval .approval),$(jqval .change),$(jqval .detail)" "0,true,add-reset,null"
-  # Linear may turn the "*" list marker into "-", and line endings into CRLF.
-  sd_approval main < <(sd_archive_ticket add-reset | sed 's/^\* /- /; s/$/\r/')
-  check "$RC,$(jqval .approval),$(jqval .change)" "0,true,add-reset"
-  # A step line naming a change that is not active at the base is not it.
-  sd_approval main < <(sd_archive_ticket add-nothing)
-  check "$RC,$(jqval .approval),$(jqval .change)" "0,false,null"
-  [[ $(jqval .detail) == *"openspec/changes/add-nothing is not an active change at main"* ]]
-  # The change is read from the base tip, not the working tree.
-  sd_approval main < <(sd_archive_ticket rv-12-count-display)
-  check "$(jqval .approval)" "false"
-  # Two step lines naming different changes are not it.
-  sd_approval main < <(sd_archive_ticket add-reset; sd_archive_ticket rv-12-count-display)
-  check "$RC,$(jqval .approval)" "0,false"
-  check "$(sd_approval main < <(sd_archive_ticket add-reset; sd_archive_ticket add-reset); jqval .approval)" "true"
-  sd_approval; check "$RC" "4"
-  sd_approval nope </dev/null; check "$RC" "3"
-}
-
-# A plain ticket that only mentions openspec archive keeps the plain-delta
-# path: anything but the exact step line is not the archive ticket.
-specdelta_approval_negative_mentions() {
-  sd_repo
-  local d
-  # shellcheck disable=SC2016 # literal backticks
-  for d in \
-    'Fix the counter, then run openspec archive add-reset --yes once it merges.' \
-    'Run `openspec archive add-reset --yes` at the repository root, then fix the counter.' \
-    'Run `openspec archive add-reset` at the repository root.' \
-    'Run openspec archive add-reset --yes at the repository root.' \
-    '* Do not run `openspec archive add-reset --yes` at the repository root.' \
-    '1. Run `openspec archive add-reset --yes` at the repository root.' \
-    'Run `openspec archive add-reset --yes --skip-specs` at the repository root.' \
-    'Run `openspec archive Add_Reset --yes` at the repository root.' \
-    ''; do
-    sd_approval main <<<"$d"
-    check "$RC,$(jqval .approval),$(jqval .change)" "0,false,null" || { echo "    description: $d"; return 1; }
-  done
-}
-
-# Done-when of ccmagic issue 113: on a repository with openspec/specs/, the
-# archive ticket's branch carries only the archive result, passes strict
-# validation and the gate's archive rules for an approval with every task
-# still unchecked, and its spec_delta is the archive folder; the plain-delta
-# scope rules would have failed it.
-specdelta_approval_archive_end_to_end() {
-  need_openspec || return 0
-  sd_repo
-  sd_reset
-  command rm -rf "$SDC"
-  sd applies main
-  check "$(jqval .applies)" "true"
-  sd_approval main < <(sd_archive_ticket add-reset)
-  check "$(jqval .approval),$(jqval .change)" "true,add-reset"
-  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec archive add-reset --yes >"$T/archive" 2>&1 || { sed 's/^/    /' "$T/archive"; return 1; }
-  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate --all --strict --no-interactive >"$T/validate" 2>&1 || { sed 's/^/    /' "$T/validate"; return 1; }
-  local folder
-  folder=openspec/changes/archive/$(command ls openspec/changes/archive | grep -- '-add-reset$')
-  scope --worktree --approval add-reset archive main
-  check "$(rule),$(jqval .folder)" "pass,$folder"
-  # The plain-delta rules would park it.
-  sd scope --worktree RV-12 main
-  check "$RC,$(jqval .rule)" "1,delta-active"
-  # Every task stays unchecked, as approval wrote them.
-  check "$(git show main:openspec/changes/add-reset/tasks.md | shasum)" "$(shasum <"$folder/tasks.md")"
-  g add -A && g commit -qm 'chore: archive add-reset'
-  scope --approval add-reset archive main
-  check "$(rule),$(jqval .folder)" "pass,$folder"
-  # Only the archive result: the change's move and the specs.
-  check "$(git diff --name-only main HEAD | grep -cv -e '^openspec/changes/add-reset/' -e "^$folder/" -e '^openspec/specs/')" "0"
-}
-
-# sd_hand_archive FOLDER: archive the rv-12 delta by hand (no openspec CLI):
+# sd_hand_archive FOLDER: archive the eng-12 delta by hand (no openspec CLI):
 # move it under openspec/changes/archive/FOLDER and edit the capability spec,
 # as openspec archive does, then commit it with a code change.
 sd_hand_archive() {
@@ -7514,8 +5995,8 @@ sd_hand_archive() {
 # the archive folder the PR head carries.
 specdelta_record_names_archive_from_an_earlier_run() {
   sd_repo
-  local folder=openspec/changes/archive/2026-10-24-rv-12-count-display first
-  sd_hand_archive 2026-10-24-rv-12-count-display
+  local folder=openspec/changes/archive/2026-10-24-eng-12-count-display first
+  sd_hand_archive 2026-10-24-eng-12-count-display
   first=$(git rev-parse HEAD)
   sd record "$first" main
   check "$RC,$(jqval .touches_openspec),$(jqval .spec_delta),$(jqval .detail)" "0,true,$folder,null"
@@ -7523,7 +6004,7 @@ specdelta_record_names_archive_from_an_earlier_run() {
   # branch and changes only code.
   git checkout -q main
   echo 'unrelated' >README.md && gcommit 'docs: readme'
-  git checkout -q fix/rv-12
+  git checkout -q fix/eng-12
   g merge -q --no-edit main
   echo '// retry' >>src/counter.js && gcommit 'fix: retry'
   check "$(git diff --name-only "$first" HEAD -- openspec)" ""
@@ -7544,18 +6025,18 @@ specdelta_record_without_one_added_folder() {
   echo 'hand edit' >>openspec/specs/counting/spec.md && gcommit 'spec edit'
   sd record HEAD main
   check "$RC,$(jqval .touches_openspec),$(jqval .spec_delta),$(jqval .detail)" "0,true,null,the PR changes openspec/ and touches no archive folder"
-  mkdir -p openspec/changes/archive/2026-01-01-rv-12-a openspec/changes/archive/2026-01-02-rv-12-b
-  echo a >openspec/changes/archive/2026-01-01-rv-12-a/proposal.md
-  echo b >openspec/changes/archive/2026-01-02-rv-12-b/proposal.md
+  mkdir -p openspec/changes/archive/2026-01-01-eng-12-a openspec/changes/archive/2026-01-02-eng-12-b
+  echo a >openspec/changes/archive/2026-01-01-eng-12-a/proposal.md
+  echo b >openspec/changes/archive/2026-01-02-eng-12-b/proposal.md
   gcommit 'two archives'
   sd record HEAD main
   check "$RC,$(jqval .spec_delta)" "0,null"
   [[ $(jqval .detail) == "the PR touches 2 archive folders"* ]]
   # An archive folder the base already has, edited, is not this PR's archive.
-  git checkout -q main && git merge -q --ff-only fix/rv-12 && git checkout -q -b fix/rv-13
-  echo edit >>openspec/changes/archive/2026-01-01-rv-12-a/proposal.md && gcommit 'edit old archive'
+  git checkout -q main && git merge -q --ff-only fix/eng-12 && git checkout -q -b fix/eng-13
+  echo edit >>openspec/changes/archive/2026-01-01-eng-12-a/proposal.md && gcommit 'edit old archive'
   sd record HEAD main
-  check "$RC,$(jqval .spec_delta),$(jqval .detail)" "0,null,openspec/changes/archive/2026-01-01-rv-12-a/proposal.md is not added; the PR changes an archive folder the base already has"
+  check "$RC,$(jqval .spec_delta),$(jqval .detail)" "0,null,openspec/changes/archive/2026-01-01-eng-12-a/proposal.md is not added; the PR changes an archive folder the base already has"
   sd record nope main; check "$RC" "3"
   sd record main; check "$RC" "4"
   sd record --worktree HEAD main; check "$RC" "4"
@@ -7565,10 +6046,8 @@ specdelta_record_without_one_added_folder() {
 # ccm-spec-delta record, for a run that archived nothing itself (issue 111).
 skills_run_record_spec_delta_from_pr_head() {
   local f missing=
-  for f in skills/auto-ticket/SKILL.md skills/auto-ticket/autonomous-contract.md; do
-    awk '$0 == "<!-- ccmagic:plain-delta -->" { b = 1 } $0 == "<!-- /ccmagic:plain-delta -->" { b = 0 } b' "$ROOT/$f" |
-      qgrep -F 'ccm-spec-delta" record' || missing+=" $f"
-  done
+  qgrep -F 'ccm-spec-delta" record' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto-ticket"
+  qgrep -F 'ccm-spec-delta" record' "$ROOT/skills/auto-ticket/autonomous-contract.md" || missing+=" contract"
   # shellcheck disable=SC2016 # a literal ${CLAUDE_PLUGIN_ROOT}
   grep -qF 'Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta *), Bash(ccm-spec-delta *)' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto-ticket-grant"
   grep -qF 'whichever run archived it' "$ROOT/skills/work-ticket/spec-delta.md" || missing+=" work-ticket-resume"
@@ -7577,12 +6056,12 @@ skills_run_record_spec_delta_from_pr_head() {
 
 # ---- pre-tool-use-guard: run record spec_delta (RD-174) -----------------------
 
-# sdg_repo: the rv-12 branch with its delta archived by hand, the PR #7 base
+# sdg_repo: the eng-12 branch with its delta archived by hand, the PR #7 base
 # main (from the gh stub), and SDG_HEAD the PR head.
 sdg_repo() {
   sd_repo
-  sd_hand_archive 2026-12-03-rv-12-count-display
-  SDG_FOLDER=openspec/changes/archive/2026-12-03-rv-12-count-display
+  sd_hand_archive 2026-12-03-eng-12-count-display
+  SDG_FOLDER=openspec/changes/archive/2026-12-03-eng-12-count-display
   SDG_HEAD=$(git rev-parse HEAD)
   sdg_pr "$(git rev-parse main)"
 }
@@ -7591,7 +6070,7 @@ sdg_pr() { fx pr-view "{\"number\":7,\"state\":\"OPEN\",\"baseRefName\":\"main\"
 # sdg_record [EXTRA]: a version 2 run record for PR #7 at SDG_HEAD; EXTRA is
 # appended inside ccmagic after follow_ups (with its leading comma).
 sdg_record() {
-  printf '{"ccmagic": {"version": 2, "run_id": "r1", "ticket": "RV-12", "repo": "acme/app", "pr": 7, "head_sha": "%s", "outcome": "handed-off", "classification": "bug", "merge_owner": "reeve", "review_passes": 1, "feedback_passes": 0, "ci_attempts": 1, "findings": {"critical": 0, "high": 0}, "steps": [{"step": "work-ticket", "status": "done"}], "follow_ups": []%s}}' "$SDG_HEAD" "${1:-}"
+  printf '{"ccmagic": {"version": 2, "run_id": "r1", "ticket": "ENG-12", "repo": "acme/app", "pr": 7, "head_sha": "%s", "outcome": "handed-off", "classification": "bug", "merge_owner": "mergebot", "review_passes": 1, "feedback_passes": 0, "ci_attempts": 1, "findings": {"critical": 0, "high": 0}, "steps": [{"step": "work-ticket", "status": "done"}], "follow_ups": []%s}}' "$SDG_HEAD" "${1:-}"
 }
 # sdg_post RECORD: the summary comment as Step 6 posts it, through a heredoc.
 sdg_post() {
@@ -7649,7 +6128,7 @@ $(sdg_record ", \"spec_delta\": \"$SDG_FOLDER\"")")"
   check "$(denied)" "allow"
 }
 
-# A local base ref that is behind the PR's base on GitHub: Reeve merged a newer
+# A local base ref that is behind the PR's base on GitHub: a merge gate merged a newer
 # main, with another PR's archive folder, into a branch that archives nothing.
 # The merge base with the stale ref would count that folder as this PR's.
 guard_spec_delta_uses_the_github_base() {
@@ -7659,17 +6138,17 @@ guard_spec_delta_uses_the_github_base() {
   local old new
   old=$(git rev-parse main)
   git checkout -q main
-  mkdir -p openspec/changes/archive/2026-12-02-rv-99-other
-  echo other >openspec/changes/archive/2026-12-02-rv-99-other/proposal.md
-  gcommit 'feat: rv-99 (#99)'
+  mkdir -p openspec/changes/archive/2026-12-02-eng-99-other
+  echo other >openspec/changes/archive/2026-12-02-eng-99-other/proposal.md
+  gcommit 'feat: eng-99 (#99)'
   new=$(git rev-parse HEAD)
-  git checkout -q fix/rv-12
+  git checkout -q fix/eng-12
   g merge -q --no-edit main
   SDG_HEAD=$(git rev-parse HEAD)
   git update-ref refs/heads/main "$old"
   # Against the stale local main the other folder looks like this PR's.
   sd record "$SDG_HEAD" main
-  check "$(jqval .spec_delta)" "openspec/changes/archive/2026-12-02-rv-99-other"
+  check "$(jqval .spec_delta)" "openspec/changes/archive/2026-12-02-eng-99-other"
   sdg_pr "$new"
   hook "$(sdg_post "$(sdg_record)")"
   check "$(denied)" "allow"
@@ -7683,9 +6162,9 @@ guard_spec_delta_matching_is_allowed() {
 
 guard_spec_delta_wrong_folder_is_denied() {
   sdg_repo
-  hook "$(sdg_post "$(sdg_record ', "spec_delta": "openspec/changes/archive/2026-12-01-rv-12-other"')")"
+  hook "$(sdg_post "$(sdg_record ', "spec_delta": "openspec/changes/archive/2026-12-01-eng-12-other"')")"
   check "$(denied)" "deny"
-  [[ $(sdg_reason) == *'has "spec_delta": "openspec/changes/archive/2026-12-01-rv-12-other"'*"$SDG_FOLDER"* ]]
+  [[ $(sdg_reason) == *'has "spec_delta": "openspec/changes/archive/2026-12-01-eng-12-other"'*"$SDG_FOLDER"* ]]
   hook "$(sdg_post "$(sdg_record ', "spec_delta": "none"')")"
   check "$(denied)" "deny"
 }
@@ -7709,11 +6188,11 @@ guard_spec_delta_other_posts_are_allowed() {
   check "$(denied)" "allow"
   hook 'gh pr comment 7 --body "Rebased on main."'
   check "$(denied)" "allow"
-  # A Reeve spec ticket's record carries openspec and no spec_delta.
+  # A record with an extension's openspec key carries no spec_delta.
   hook "$(sdg_post "$(sdg_record ', "openspec": {"change": "add-reset", "section": "archive", "tasks_done": []}')")"
   check "$(denied)" "allow"
   # A version 1 fallback record has no head to check.
-  hook "$(sdg_post '{"ccmagic": {"version": 1, "run_id": "r1", "fallback_reason": "x", "ticket": "RV-12"}}')"
+  hook "$(sdg_post '{"ccmagic": {"version": 1, "run_id": "r1", "fallback_reason": "x", "ticket": "ENG-12"}}')"
   check "$(denied)" "allow"
 }
 
@@ -7757,133 +6236,7 @@ guard_spec_delta_fails_open() {
   check "$(denied)" "allow"
 }
 
-# ---- ccm-acceptance: Reeve's acceptance tests (RV-134, ccmagic issue 111) ------
-
-acc() { run "$BIN/ccm-acceptance" "$@"; }
-AD=e2e/acceptance/RD-41 AM=acceptance-pending/RD-41
-# acc_repo: main with an app file.
-acc_repo() { mkdir -p src && echo 'export const paused = false' >src/app.js && gcommit base; }
-# acc_write_tests: what RD-41's tests ticket adds: tests citing AC-1 and AC-3,
-# and the marker.
-acc_write_tests() {
-  mkdir -p "$AD" acceptance-pending
-  printf '%s\n' 'acceptance("RD-41", "AC-1", "shows the pause confirmation", async ({ page }) => {})' \
-    'acceptance("RD-41", "AC-3", "lists each tripped repo", async ({ page }) => {})' >"$AD/pause.spec.ts"
-  echo '{"repos": []}' >"$AD/breakers.json"
-  : >"$AM"
-}
-
-# Mode 1: the tests ticket (a reeve:acceptance block) adds only the tests and
-# the marker, with a test title per criterion.
-acceptance_tests_ticket_mode() {
-  acc_repo
-  git checkout -q -b feature/RD-50-acceptance-tests
-  acc_write_tests
-  acc tests --worktree --ids AC-1,AC-2,AC-3,AC-31 "$AD" "$AM" main
-  check "$RC,$(jqval .pass),$(jqval .parent),$(jq -c .uncited <<<"$OUT")" '0,true,RD-41,["AC-2","AC-31"]'
-  check "$(jq -c .tests <<<"$OUT")" "[\"$AD/breakers.json\",\"$AD/pause.spec.ts\"]"
-  gcommit 'test: RD-41 acceptance tests'
-  acc tests --ids AC-1,AC-3 "$AD" "$AM" main
-  check "$RC,$(jq -c .uncited <<<"$OUT")" "0,[]"
-  # Anything outside the directory and the marker breaks scope.
-  echo 'export const paused = true' >src/app.js
-  acc tests --worktree "$AD" "$AM" main
-  check "$RC,$(jqval .rule),$(jqval .file)" "1,scope,src/app.js"
-  git checkout -q -- src/app.js
-  mkdir -p acceptance-pending && : >acceptance-pending/RD-77
-  acc tests --worktree "$AD" "$AM" main
-  check "$RC,$(jqval .rule),$(jqval .file)" "1,scope,acceptance-pending/RD-77"
-  command rm -f acceptance-pending/RD-77
-  # No marker: the tests would run as expected to pass against main.
-  git rm -q "$AM"
-  acc tests --worktree "$AD" "$AM" main
-  check "$RC,$(jqval .rule)" "1,marker-missing"
-  git checkout -q HEAD -- "$AM"
-  # A marker alone is not a tests PR.
-  git checkout -q main && git checkout -q -b feature/RD-51-empty
-  mkdir -p acceptance-pending && : >"$AM"
-  acc tests --worktree "$AD" "$AM" main
-  check "$RC,$(jqval .rule)" "1,tests-missing"
-  command rm -f "$AM"
-  # Once the tests are on main, a second tests ticket for RD-41 is refused.
-  git checkout -q main && git merge -q --ff-only feature/RD-50-acceptance-tests && git checkout -q -b feature/RD-52-again
-  acc tests "$AD" "$AM" main
-  check "$RC,$(jqval .rule)" "1,exists"
-  acc tests "$AD" acceptance-pending/RD-42 main; check "$RC" "4"
-  acc tests ../x/RD-41 acceptance-pending/RD-41 main; check "$RC" "4"
-  acc tests e2e/acceptance/RD-41 e2e/acceptance/RD-41/RD-41 main; check "$RC" "4"
-  acc tests --ids 3 "$AD" "$AM" main; check "$RC" "4"
-}
-
-# Mode 2: the build of a ticket whose tests merged deletes the marker, edits
-# no test, and fails while the marker stays.
-acceptance_build_mode() {
-  acc_repo
-  acc_write_tests
-  gcommit 'test: RD-41 acceptance tests'
-  git checkout -q -b feature/RD-41-pause-confirmation
-  acc find RD-41 main
-  check "$RC,$(jqval .applies),$(jqval .source),$(jqval .dir),$(jqval .marker),$(jqval .marker_present)" "0,true,detected,$AD,$AM,true"
-  check "$(jq -c .tests <<<"$OUT")" "[\"$AD/breakers.json\",\"$AD/pause.spec.ts\"]"
-  echo 'export const paused = true' >src/app.js
-  acc build --worktree RD-41 main
-  check "$RC,$(jqval .rule),$(jqval .file)" "1,still-pending,$AM"
-  git rm -q "$AM"
-  acc build --worktree RD-41 main
-  check "$RC,$(jqval .pass)" "0,true"
-  # Loosening a test, or touching another ticket's tests or marker, fails.
-  echo 'test.skip("AC-1")' >>"$AD/pause.spec.ts"
-  acc build --worktree RD-41 main
-  check "$RC,$(jqval .rule),$(jqval .file)" "1,tests-changed,$AD/pause.spec.ts"
-  git checkout -q -- "$AD/pause.spec.ts"
-  mkdir -p e2e/acceptance/RD-60 && echo x >e2e/acceptance/RD-60/new.spec.ts
-  acc build --worktree RD-41 main
-  check "$RC,$(jqval .rule),$(jqval .file)" "1,tests-changed,e2e/acceptance/RD-60/new.spec.ts"
-  command rm -rf e2e/acceptance/RD-60
-  gcommit 'feat: pause confirmation'
-  acc build RD-41 main
-  check "$RC,$(jqval .pass)" "0,true"
-  # Another ticket has no tests; its build is unaffected.
-  acc find RD-99 main; check "$RC,$(jqval .applies)" "0,false"
-  acc build RD-99 main; check "$RC,$(jqval .applies),$(jqval .pass)" "0,false,true"
-  acc find 41 main; check "$RC,$(jqval .applies)" "0,false"
-}
-
-acceptance_find_needs_marker_or_config() {
-  acc_repo
-  mkdir -p docs/RD-60 && echo notes >docs/RD-60/notes.md && gcommit 'docs: RD-60 notes'
-  acc find RD-60 main
-  check "$RC,$(jqval .applies)" "0,false"
-  [[ $(jqval .detail) == "docs/RD-60 exists at main with no marker file named RD-60 beside it"* ]]
-  # Two candidate directories are ambiguous.
-  acc_write_tests
-  mkdir -p docs/RD-41 && echo notes >docs/RD-41/notes.md && gcommit 'tests and notes'
-  acc find RD-41 main
-  check "$RC,$(jqval .rule)" "1,ambiguous"
-  # The config names the directories, and wins over detection; a built
-  # ticket (no marker) still has its tests, read-only.
-  config $'acceptance_path: e2e/acceptance\nacceptance_pending: acceptance-pending'
-  git rm -q "$AM" && git rm -rq docs/RD-41 && gcommit 'feat: RD-41 built'
-  git checkout -q -b feature/RD-41-follow-up
-  acc find RD-41 main
-  check "$RC,$(jqval .applies),$(jqval .source),$(jqval .marker_present)" "0,true,config,false"
-  acc build RD-41 main; check "$RC" "0"
-  echo 'loosened' >>"$AD/pause.spec.ts"
-  acc build --worktree RD-41 main; check "$RC,$(jqval .rule)" "1,tests-changed"
-  config 'acceptance_path: e2e/acceptance'
-  acc find RD-41 main; check "$RC" "3"
-  config $'acceptance_path: e2e/acceptance\nacceptance_pending: e2e/acceptance/pending'
-  acc find RD-41 main; check "$RC" "3"
-  acc frob; check "$RC" "4"
-  acc find RD-41; check "$RC" "4"
-}
-
-stop_handshake_accepts_spec_delta() {
-  run_stop_hook $'Opened PR #7.\n\n```\nstatus: done\nreason: https://github.com/acme/app/pull/7\nfollow_ups: []\nspec_delta: openspec/changes/archive/2026-10-14-eng-1-fix\nrequested_state: In Review\n```' ccmagic:auto-work
-  check "$(blocked)" "allow"
-}
-
-# ---- ccm-openspec-version (RV-87) --------------------------------------------
+# ---- ccm-openspec-version ----------------------------------------------------
 
 # ov_run OUTPUT [EXIT]: put a stub `openspec` printing OUTPUT first on PATH and
 # run the helper; with no argument, no stub (and no other openspec) on PATH.
@@ -8617,7 +6970,7 @@ harness_docker_env_passes_proxy_not_secrets() {
 EXT_SAMPLE=$ROOT/tests/stubs/ext-sample
 
 ext_list_none_named_none_registered() {
-  CCM_EXTENSIONS= run "$BIN/ccm-ext" list
+  CCM_EXTENSIONS='' run "$BIN/ccm-ext" list
   check "$RC,$(jqc .)" '0,{"required":[],"active":[],"inactive":[],"missing":[],"errors":[]}'
 }
 
@@ -8707,7 +7060,7 @@ ext_context_lists_extensions() {
   config 'extensions: [sample]'
   CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-context" --offline
   check "$RC,$(jqval '.extensions.active[0].name'),$(jqval '.config.extensions')" "0,sample,[sample]"
-  CCM_EXTENSIONS= run "$BIN/ccm-context" --offline
+  CCM_EXTENSIONS='' run "$BIN/ccm-context" --offline
   check "$RC,$(jqc .extensions.missing)" '0,["sample"]'
 }
 
@@ -8743,12 +7096,35 @@ ext_doctor_reports_extensions() {
 FAIL other: named in extensions and not installed; ticket skills refuse to run without it"
 }
 
+# Every `Extension point `X`` anchor in a skill is in docs/extensions.md's
+# anchor table, and every anchor the table lists is in a skill.
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
+skills_extension_anchors_match_docs() {
+  local in_skills in_docs
+  in_skills=$(grep -rhoE 'Extension point `[a-z0-9.-]+`' "$ROOT/skills" | sed -E 's/.*`(.*)`/\1/' | LC_ALL=C sort -u)
+  in_docs=$(awk '/^\| Skill \| Anchors \|/ { on = 1; next } on && /^\|/ { print; next } on { exit }' "$ROOT/docs/extensions.md" |
+    grep -oE '`[a-z0-9.-]+`' | tr -d '`' | LC_ALL=C sort -u)
+  [ -n "$in_skills" ] || { echo "    no anchors found in skills"; return 1; }
+  check "$in_skills" "$in_docs"
+}
+
+# ---- private names -----------------------------------------------------------
+
+# ccmagic is public: no tracked or untracked file names a private service or
+# its ticket ids. The pattern is built from parts so this file does not match it.
+skills_no_private_names() {
+  local pat hits
+  pat="re""eve|R""V-[0-9]"
+  hits=$(git -C "$ROOT" ls-files -co --exclude-standard -z | (cd "$ROOT" && xargs -0 grep -lniE "$pat" -- 2>/dev/null) || true)
+  check "$hits" ""
+}
+
 # ---- run -------------------------------------------------------------------
 
 MIRRORS=$(mktemp -d)
 trap 'rm -rf "$MIRRORS"' EXIT
 
-for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|spec_block|scope|finish|baseline|propose|specpolish|specdelta|openspecver|harness|followup|acceptance|basesync)_'); do
+for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync)_'); do
   t "$fn" "$fn"
 done
 

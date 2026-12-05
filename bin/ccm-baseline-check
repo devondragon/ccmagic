@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ccm-baseline-check: check an OpenSpec baseline (openspec/specs/*/spec.md)
 # against its evidence file (docs/openspec-baseline.md) and the working tree,
-# and print the findings as JSON. Used by /ccmagic:spec-baseline (RV-84).
+# and print the findings as JSON. Used by /ccmagic:spec-baseline.
 #
 # Usage: ccm-baseline-check [--base REF] [--stale]
 #
@@ -16,7 +16,8 @@
 #   body-length         a requirement body (the text between its heading and
 #       its first scenario) of 500 bytes or more
 #   body-characters     a backtick, @, <, >, or & in a requirement body or a
-#       scenario line (Reeve rewrites them in ticket bodies)
+#       scenario line (a ticket generator that copies requirements into
+#       ticket bodies rewrites them)
 #   no-purpose, purpose-length  a spec with no "## Purpose" section, or one
 #       whose text is under 50 characters
 #   no-config-context   openspec/config.yaml missing, or with no top-level

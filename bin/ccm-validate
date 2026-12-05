@@ -85,7 +85,7 @@
 #   (not a git repository 3, usage error 4, and --attach of a run that is
 #   not prepared or already started 4)
 #
-# Test rerun (RV-166): a `test` check that fails (not by timing out) runs once
+# Test rerun: a `test` check that fails (not by timing out) runs once
 # more before it is reported, with output in test-rerun.log. In a plain run the
 # rerun gets only the time left of the check's limit after the first run, so
 # both fit in validate_timeout_seconds (and one Bash call); with under 30
@@ -123,7 +123,7 @@
 #                      (below), a tree that could not be read, no readable
 #                      pull request, or HEAD not pushed: CI never ran on this
 #                      code
-# The clean-tree input (RV-227): the tree is clean when `git status
+# The clean-tree input: the tree is clean when `git status
 # --ignore-submodules=none` shows no tracked change (staged or not, and no
 # submodule with new commits, modified, or untracked content) and every
 # untracked file of the repository itself is one of these:
@@ -132,7 +132,7 @@
 #   - a sandbox path at the repository root, which Claude Code's sandbox
 #     creates as mount points in the working directory: the files
 #     CI_SANDBOX_FILES and anything under the directories CI_SANDBOX_DIRS
-#     below (the list Reeve's Cyrus patch pre-creates, apply-refine-patch.cjs);
+#     below (the list a Cyrus deployment's sandbox pre-creates);
 #   - an entry at the repository root (no `/` in its path) that is not a
 #     regular file or symlink (a /dev/null device mount over a dotfile).
 # A path ending in `/` (an untracked nested repository, which git lists as a
@@ -298,10 +298,10 @@ if [ "$timeout_s" -gt 7200 ]; then
   echo "ccm-validate: validate_timeout_seconds may be at most 7200, got $timeout_s" >&2; exit 4
 fi
 
-# ---- --ci-confirm: CI on the same head (RV-166) ----------------------------
+# ---- --ci-confirm: CI on the same head ---------------------------------------
 
 # Sandbox paths at the repository root that an untracked file may sit at or
-# under without making the tree dirty for --ci-confirm (header, RV-227).
+# under without making the tree dirty for --ci-confirm (see the header).
 CI_SANDBOX_FILES=".gitconfig .gitmodules .bashrc .bash_profile .zshrc .zprofile .profile .ripgreprc .mcp.json"
 CI_SANDBOX_DIRS=".vscode .idea .claude .husky .cargo .devcontainer .yarn .mvn"
 
@@ -692,7 +692,7 @@ detect() {
   return 0
 }
 
-# ---- test rerun (RV-166) -----------------------------------------------------
+# ---- test rerun ---------------------------------------------------------------
 
 # test_runner CMD: sets runner (vitest, jest, or empty) and runner_cmd, the
 # command the failed files are appended to. CMD qualifies when it, or the
@@ -855,8 +855,8 @@ timed_out() { [ -n "$timeout_bin" ] && { [ "$1" -eq 124 ] || [ "$1" -eq 137 ]; }
 # `dependencies` or `devDependencies` with no node_modules/<name>, or, when it
 # declares only optional or peer dependencies or workspaces, no node_modules
 # at all. A bare node_modules directory is not enough: `npx vitest` in a
-# checkout with nothing installed leaves node_modules/.vite behind (Reeve's
-# RS-193, 2026-10-06).
+# checkout with nothing installed leaves node_modules/.vite behind (RS-193,
+# 2026-10-06).
 deps_missing() {
   [ -f package.json ] || return 1
   { [ -f .pnp.cjs ] || [ -f .pnp.js ]; } && return 1
@@ -1160,7 +1160,8 @@ for check in $checks; do
   run_bounded "$cmd" "$log" && rc=0 || rc=$?
   duration=$(($(date +%s) - start))
 
-  # A failed test check runs once more (RV-166): the failed files only when
+  # A failed test check runs once more, since a flaky test should not fail
+  # the run: the failed files only when
   # the runner's output names them, else the whole command. A check that timed
   # out does not, since a second run would double a limit already reached.
   # In a plain (foreground) run the rerun gets only the time the first run

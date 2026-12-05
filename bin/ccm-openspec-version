@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ccm-openspec-version: check the installed OpenSpec CLI against the version
-# ccmagic's OpenSpec format rules were checked on (RV-87).
+# ccmagic's OpenSpec format rules were checked on, since a newer CLI may
+# validate or archive differently.
 #
 # Usage: ccm-openspec-version
 #

@@ -13,7 +13,7 @@
 # Step 6): one {step, status, reason?} object per step invocation, in order.
 #
 # A run auto-ticket may finish has, among the entries other than finish-ticket
-# (RV-86):
+# (the orchestrator once went to finish after a needs-human validate):
 #   - a validate entry, and the latest one is `done` (Step 4b runs on every
 #     feedback pass, and only a `done` lets the run go on);
 #   - a review-ticket entry, and the latest one is `clean` (Step 5 is reached
@@ -25,8 +25,8 @@
 #     fix pass. The needs-human entries of a park never reach this guard;
 #   - no base-sync entry other than `done`: a base-sync needs-human is a park
 #     (SKILL.md Step 0 item 0, base-sync.md), never a verdict a later step
-#     resolves, so a run that went on past one would hand Reeve a record its
-#     gate parks as run-overrode-verdict (cclens2 CC2-12, 2026-12-01).
+#     resolves, so a run that went on past one would hand an external merge
+#     gate a record it parks as run-overrode-verdict (cclens2 CC2-12, 2026-12-01).
 # The first rule that fails is reported. A missing, empty, or malformed step
 # list fails as `steps-unreadable`, so the guard never passes on input it
 # could not read.

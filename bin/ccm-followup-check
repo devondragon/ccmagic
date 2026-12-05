@@ -21,7 +21,8 @@
 # lettered A, B, ... in order, and exactly one Recommended line naming one of
 # its options.
 #
-# Any other follow-up is a change follow-up (RV-175):
+# Any other follow-up is a change follow-up, specific enough that a coding
+# agent can pick it up without asking:
 #   Raised by <step> on PR #<n> (<ticket>).
 #   Goal: <one sentence>              the next non-blank line after the first
 #   ## Change                         at least one non-blank line, naming a
@@ -134,7 +135,7 @@ lines=$(tr -d '\r' | awk -v carried="$carried" '
     if (sec == "criteria" && !items) problem("criteria-empty", "## Acceptance criteria has no list item")
     sec = ""
   }
-  # A file token (RV-175): no space, an optional :line or :start-end suffix,
+  # A file token: no space, an optional :line or :start-end suffix,
   # then a path with a slash, a leading-dot name (.gitignore), a known
   # extensionless name (Makefile, LICENSE), or a name whose last extension is
   # a known file extension. A dotted symbol (user.id, config.get) is not a
