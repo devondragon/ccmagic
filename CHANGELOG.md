@@ -2,6 +2,17 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.36.0] - 2026-12
+
+### Added
+
+- Extensions. Another plugin can add rules to the ticket skills for one kind of repository without changing ccmagic: an external merge gate's file rules, a structured block a ticket generator writes, a CI policy kept in a file of its own. The plugin declares ccmagic as a dependency, ships an `extension.json` manifest at its root, and adds its root to `CCM_EXTENSIONS` from a SessionStart hook. A repository turns it on with `extensions: [name]` in `.claude/ccmagic.local.md`, read from the base branch's copy like `merge_owner`, so a branch cannot turn it off for its own run. An installed extension that a repository does not name does nothing there. `docs/extensions.md` describes the manifest, the handler points, and the anchors.
+- `ccm-ext`: `list` reports the active extensions with their addenda, the installed ones the config does not name, the named ones that are missing, and manifests it could not read; `run POINT` runs every active extension's handler for a point with the same stdin and merges the answers, exiting 1 when a check fails and 3 when a named extension is missing or a handler fails; `handshake-keys` lists the handshake keys the active extensions declare.
+- `ccm-context` output has an `extensions` key (the `ccm-ext list` result). work-ticket, review-ticket, and finish-ticket stop when a named extension is missing, and `/ccmagic:auto-ticket` parks.
+- The SubagentStop handshake check and `ccm-post-review` accept the handshake keys an active extension declares, and still refuse any other key.
+- `ccm-ci-status` takes the CI policy (required and ignored checks) from an active extension that implements the `ci-policy` point, ahead of its built-in policy file.
+- `/ccmagic:doctor` has an Extensions area, also in `--quick`: OK for an active extension, INFO for one installed and not named, FAIL for one named and missing.
+
 ## [3.35.1] - 2026-12
 
 ### Fixed
