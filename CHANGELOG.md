@@ -34,6 +34,7 @@ These moved to an extension plugin, which adds them through the extension points
 - `ccm-context` output has an `extensions` key (the `ccm-ext list` result). work-ticket, review-ticket, and finish-ticket stop when a named extension is missing, and `/ccmagic:auto-ticket` parks.
 - The SubagentStop handshake check and `ccm-post-review` accept the handshake keys an active extension declares, and still refuse any other key.
 - `ccm-ci-status` takes the CI policy (required and ignored checks) from an active extension that implements the `ci-policy` point, ahead of its built-in policy file.
+- `ccm-ext` refuses a manifest whose `handlers` or addendum path is absolute or climbs out of its plugin root, a handlers file that is missing or not executable, and a name two registered roots both claim, which then counts as missing.
 - `/ccmagic:doctor` has an Extensions area, also in `--quick`: OK for an active extension, INFO for one installed and not named, FAIL for one named and missing.
 
 ## [3.35.1] - 2026-12

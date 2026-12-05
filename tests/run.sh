@@ -7056,6 +7056,25 @@ ext_manifest_errors() {
   check "$(jqval '.errors[0].error')" "no extension.json"
 }
 
+ext_rejects_paths_outside_the_root_and_duplicate_names() {
+  local bad=$T/bad twin=$T/twin
+  mkdir -p "$bad" "$twin"
+  config 'extensions: [sample]'
+  echo '{"name":"sample","api":1,"handlers":"../../bin/x"}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqval '.errors[0].error')" "3,extension.json names a path outside the plugin root"
+  echo '{"name":"sample","api":1,"handlers":"bin/x","addenda":{"work-ticket":"/etc/passwd"}}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$(jqval '.errors[0].error')" "extension.json names a path outside the plugin root"
+  cp -R "$EXT_SAMPLE/." "$twin/"
+  CCM_EXTENSIONS=$EXT_SAMPLE:$twin run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqval '.errors | length'),$(jqval '.errors[0].error')" \
+    '3,["sample"],2,another registered root also claims this name'
+  chmod -x "$twin/bin/sample-ext"
+  CCM_EXTENSIONS=$twin run "$BIN/ccm-ext" run check x
+  check "$RC,$(jqval '.results[0].detail')" "3,the handlers file is missing or not executable"
+}
+
 ext_context_lists_extensions() {
   config 'extensions: [sample]'
   CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-context" --offline
