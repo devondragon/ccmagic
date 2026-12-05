@@ -64,6 +64,13 @@ needs_human_label: needs-human
 # merge_owner: self
 # merge_handoff_state: Awaiting Merge
 
+# Extensions this repository needs: other plugins that add rules to the ticket
+# skills (docs/extensions.md). Read from the base branch's copy, like
+# merge_owner. A named extension that is not installed stops the ticket
+# skill and parks an autonomous run; an installed one that is not named here
+# does nothing in this repository.
+# extensions: [name]
+
 # Open the PR as a draft and mark it ready for review only at the finish step,
 # after the merge gate passes and before the merge or hand-off, so a reviewer
 # that triggers on GitHub's ready_for_review event runs once, on the final head.

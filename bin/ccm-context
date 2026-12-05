@@ -16,7 +16,9 @@
 # "working-tree", a ref such as "origin/main", or null for none).
 # config_normalized ({} or {"finding_policy": "<value as written>"} when a
 # finding_policy other than fix-now or limited, in any case, was read as
-# fix-now, or a value in another case was lowercased).
+# fix-now, or a value in another case was lowercased), extensions (the
+# output of `ccm-ext list`: the active extensions with their addenda, and
+# any required extension that is missing; docs/extensions.md).
 #
 # Without the file in the checkout, the project config is read from
 # origin/<base_branch> when that ref has it, so an old checkout never runs on
@@ -39,7 +41,7 @@ while [ $# -gt 0 ]; do
     --config-ref)
       [ $# -ge 2 ] || { echo "ccm-context: --config-ref needs a ref" >&2; exit 4; }
       config_ref=$2; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     -*) echo "ccm-context: unknown flag $1" >&2; exit 4 ;;
     *) arg_ticket=$1 ;;
   esac
@@ -128,6 +130,10 @@ case $tracker_cfg in
     ;;
 esac
 
+extensions=$("$(dirname "${BASH_SOURCE[0]}")/ccm-ext" list 2>/dev/null) || true
+jq -e 'type == "object"' >/dev/null 2>&1 <<<"$extensions" \
+  || extensions='{"required":[],"active":[],"inactive":[],"missing":[],"errors":[{"error":"ccm-ext list failed"}]}'
+
 pr=null
 if [ "$gh_available" = true ] && [ -n "$branch" ]; then
   pr=$(gh pr view --json number,url,state,title,baseRefName,headRefName,headRefOid 2>/dev/null || echo null)
@@ -147,9 +153,10 @@ jq -n \
   --argjson config "$config" \
   --arg project_config "$project_config" \
   --argjson config_normalized "$config_normalized" \
+  --argjson extensions "$extensions" \
   'def nul: if . == "" then null else . end;
    {$repo_root, branch: ($branch | nul), $checkout,
     ticket_id: ($ticket_id | nul), ticket_source: ($ticket_source | nul),
     ticket_kind: ($ticket_kind | nul), tracker_hint: ($tracker_hint | nul),
     $gh_available, $base_branch, $pr, $config, project_config: ($project_config | nul),
-    $config_normalized}'
+    $config_normalized, $extensions}'

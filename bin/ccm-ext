@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# ccm-ext: find the ccmagic extensions this repository uses, and run their
+# handlers at a named extension point. Prints JSON. See docs/extensions.md.
+#
+# Usage: ccm-ext list
+#        ccm-ext run [--stdin] POINT [ARG...]
+#        ccm-ext handshake-keys
+#
+# An extension is another plugin that ships extension.json at its root and
+# registers that root in CCM_EXTENSIONS (a colon-separated list of
+# directories), which its SessionStart hook appends to through
+# CLAUDE_ENV_FILE. A repository names the extensions it needs in the
+# `extensions` key of .claude/ccmagic.local.md (`extensions: [name, ...]`,
+# read from the base branch's copy like merge_owner). Only a named and
+# registered extension is active; one that is registered but not named does
+# nothing.
+#
+# list: {required, active, inactive, missing, errors}. `active` holds one
+#   object per active extension: {name, root, api, addenda, handshake_keys,
+#   record_keys}, with each addendum as an absolute path. `missing` names the
+#   required extensions that are not registered. Exit 0 when nothing is
+#   missing and no manifest has an error, else 3.
+#
+# run POINT: runs `<root>/<handlers> POINT ARG...` for each active extension,
+#   in the order the config names them, with the same stdin (this command's
+#   stdin with --stdin, else empty: a caller's stdin can be a pipe that never
+#   closes, so it is read only when asked for), and with
+#   CCM_ROOT (this plugin's root) and CCM_EXT_ROOT (the extension's root) in
+#   the environment. A handler prints one JSON value and exits 0, or exits 2
+#   when it does not implement POINT. Output: {point, results, pass}, where
+#   each result is {extension, status: ok | skipped | error, output, detail}
+#   and pass is false when any ok output has "pass": false. Exit 0, or 1 when
+#   pass is false, or 3 when a required extension is missing or a handler
+#   failed (status error).
+#
+# handshake-keys: the extra handshake keys the active extensions declare, one
+#   per line.
+#
+# Exit 4: usage error.
+
+set -euo pipefail
+# shellcheck source=bin/ccm-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ccm-lib.sh"
+
+CCM_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+API=1
+
+usage() {
+  echo "usage: ccm-ext list | run [--stdin] POINT [ARG...] | handshake-keys" >&2
+  exit 4
+}
+
+# The names the config requires, as a JSON array. Accepts `[a, b]`, `a, b`,
+# and `a`.
+required_json() {
+  ccm_config_get extensions | tr -d '[]"'"'" | tr ',' '\n' \
+    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | grep -v '^$' \
+    | jq -R . | jq -sc 'reduce .[] as $n ([]; if index($n) then . else . + [$n] end)'
+}
+
+# One JSON object per registered root: {name, root, ...} or {root, error}.
+registered_json() {
+  local IFS=: d root m
+  for d in ${CCM_EXTENSIONS:-}; do
+    [ -n "$d" ] || continue
+    if ! root=$(cd "$d" 2>/dev/null && pwd); then
+      jq -nc --arg r "$d" '{root: $r, error: "the registered directory does not exist"}'
+      continue
+    fi
+    m=$root/extension.json
+    if [ ! -f "$m" ]; then
+      jq -nc --arg r "$root" '{root: $r, error: "no extension.json"}'
+      continue
+    fi
+    jq -c --arg r "$root" --argjson api "$API" '
+      if type != "object" then {root: $r, error: "extension.json is not an object"}
+      elif (.name | type) != "string" or (.name | test("^[a-z][a-z0-9-]*$") | not) then {root: $r, error: "extension.json has no valid name"}
+      elif .api != $api then {root: $r, name: .name, error: ("extension.json has api " + (.api | tostring) + "; this ccmagic reads api " + ($api | tostring))}
+      elif (.handlers | type) != "string" then {root: $r, name: .name, error: "extension.json has no handlers path"}
+      else {name, root: $r, api, handlers: ($r + "/" + .handlers),
+            addenda: ((.addenda // {}) | with_entries(.value = ($r + "/" + .value))),
+            handshake_keys: (.handshake_keys // []), record_keys: (.record_keys // [])}
+      end' "$m" 2>/dev/null || jq -nc --arg r "$root" '{root: $r, error: "extension.json is not valid JSON"}'
+  done | jq -sc 'unique_by(.root)'
+}
+
+list_json() {
+  jq -nc --argjson req "$(required_json)" --argjson reg "$(registered_json)" '
+    ($reg | map(select(has("error") | not))) as $ok
+    | {required: $req,
+       active: [$req[] as $n | $ok[] | select(.name == $n)] | unique_by(.name) | sort_by(.name as $n | $req | index($n)),
+       inactive: [$ok[] | select(.name as $n | $req | index($n) | not) | .name] | unique,
+       missing: [$req[] | select(. as $n | $ok | map(.name) | index($n) | not)],
+       errors: [$reg[] | select(has("error"))]}'
+}
+
+[ $# -ge 1 ] || usage
+cmd=$1; shift
+
+case $cmd in
+  list)
+    [ $# -eq 0 ] || usage
+    out=$(list_json)
+    echo "$out"
+    jq -e '(.missing | length) == 0 and (.errors | length) == 0' <<<"$out" >/dev/null || exit 3
+    ;;
+  handshake-keys)
+    [ $# -eq 0 ] || usage
+    list_json | jq -r '.active[].handshake_keys[]' | sort -u
+    ;;
+  run)
+    use_stdin=false
+    if [ "${1:-}" = --stdin ]; then use_stdin=true; shift; fi
+    [ $# -ge 1 ] || usage
+    point=$1; shift
+    [[ $point =~ ^[a-z][a-z0-9-]*$ ]] || { echo "ccm-ext: bad point name: $point" >&2; exit 4; }
+    lst=$(list_json)
+    input=$(mktemp); trap 'rm -f "$input"' EXIT
+    if [ "$use_stdin" = true ]; then cat >"$input"; else : >"$input"; fi
+    results=()
+    while IFS=$'\t' read -r name handlers root; do
+      [ -n "$name" ] || continue
+      set +e
+      out=$(CCM_ROOT=$CCM_ROOT CCM_EXT_ROOT=$root "$handlers" "$point" "$@" <"$input" 2>"$input.err")
+      rc=$?
+      set -e
+      err=$(tr '\n' ' ' <"$input.err" | sed -E 's/[[:space:]]+$//'); rm -f "$input.err"
+      if [ "$rc" -eq 2 ]; then
+        results+=("$(jq -nc --arg n "$name" '{extension: $n, status: "skipped", output: null, detail: "point not implemented"}')")
+      elif [ "$rc" -eq 0 ] && jq -e . >/dev/null 2>&1 <<<"$out"; then
+        results+=("$(jq -nc --arg n "$name" --argjson o "$out" '{extension: $n, status: "ok", output: $o, detail: null}')")
+      else
+        why="handler exited $rc"
+        [ "$rc" -ne 0 ] || why="handler printed no JSON"
+        [ -z "$err" ] || why="$why: $err"
+        results+=("$(jq -nc --arg n "$name" --arg d "$why" '{extension: $n, status: "error", output: null, detail: $d}')")
+      fi
+    done < <(jq -r '.active[] | [.name, .handlers, .root] | @tsv' <<<"$lst")
+    res=$(printf '%s\n' "${results[@]+"${results[@]}"}" | jq -sc .)
+    out=$(jq -nc --arg p "$point" --argjson r "$res" --argjson l "$lst" '
+      {point: $p,
+       results: ($r + [$l.missing[] | {extension: ., status: "error", output: null, detail: "required by the config and not installed"}]),
+       pass: ([$r[] | select(.status == "ok") | .output | objects | select(.pass == false)] | length == 0)}')
+    echo "$out"
+    if jq -e 'any(.results[]; .status == "error")' <<<"$out" >/dev/null; then exit 3; fi
+    jq -e '.pass' <<<"$out" >/dev/null || exit 1
+    ;;
+  -h|--help) sed -n '2,40p' "$0" ;;
+  *) usage ;;
+esac
