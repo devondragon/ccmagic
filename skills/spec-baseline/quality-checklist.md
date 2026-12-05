@@ -6,7 +6,7 @@ A baseline spec describes what the code does today, at a named commit, in the sh
 
 - `openspec archive` matches a MODIFIED requirement to the main spec by its exact header text. A name that does not match aborts the archive.
 - A MODIFIED block replaces the whole requirement, and archive refuses it when a scenario name in the main spec is missing from the block (OpenSpec 1.x archive). Renaming a scenario fails `validate --strict`; keeping the name and changing the body archives cleanly.
-- Reeve copies every delta requirement, body and scenarios, into generated ticket bodies, and rewrites `&`, `@`, `<`, `>`, dashes, and markdown in them. Large blocks make large tickets; names holding those characters render differently from how they are written.
+- A ticket generator may copy every delta requirement, body and scenarios, into generated ticket bodies, and rewrite `&`, `@`, `<`, `>`, dashes, and markdown in them. Large blocks make large tickets; names holding those characters render differently from how they are written.
 
 So: name requirements by concern and scenarios by condition, never by a value or an outcome. Values change; concerns and conditions do not.
 
@@ -16,7 +16,7 @@ A capability is a boundary of observable behavior with its own entry point (a ro
 
 ## Per capability
 
-1. Folder name: single-segment kebab-case, a behavior noun (`abuse-protection`, not `abuse-manager`), not one of `as-delegation`, `label-based-prompt`, `as-refine`, `linear`, `profiles` (Reeve rejects those in change names).
+1. Folder name: single-segment kebab-case, a behavior noun (`abuse-protection`, not `abuse-manager`), not one of `as-delegation`, `label-based-prompt`, `as-refine`, `linear`, `profiles` (a ticket generator rejects those in change names, since a name is rendered raw into tickets where these words could start or steer an agent session).
 2. The file is `# <name> Specification`, then `## Purpose` of at least 50 characters saying what the capability does, ending with "It describes the behavior of the current code, not intended behavior.", then `## Requirements`. Nothing else: no notes, no evidence, no extra sections.
 3. 3 to 12 requirements; otherwise split or merge and re-propose the map.
 

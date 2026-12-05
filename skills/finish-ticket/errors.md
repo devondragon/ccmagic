@@ -18,4 +18,4 @@
 | Cannot identify QA person (QA path only) | Ask the user directly. |
 | User says "no" at confirmation | Stop cleanly. Nothing has been merged yet. |
 | Autonomous: merge gate not satisfied | `needs-human`: route-and-stop (park to `needs_human_state`, comment on PR + ticket) if top-level; else emit the handshake for the parent. |
-| `merge_owner: reeve` and `merge_handoff_state` does not exist on the team | Do not merge, do not transition. Interactive: say so and stop. Autonomous: `needs-human` with the state name in `reason`. |
+| `merge_owner` other than `self` and `merge_handoff_state` does not exist on the team | Do not merge, do not transition. Interactive: say so and stop. Autonomous: `needs-human` with the state name in `reason`. |

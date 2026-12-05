@@ -10,7 +10,7 @@ argument-hint: "[--capability <name>] [--check]"
 
 Write `openspec/specs/<capability>/spec.md` files that describe what the code does today, at a named commit, so that later OpenSpec changes can `MODIFY`, `REMOVE`, or `RENAME` their requirements and `openspec archive` applies cleanly. The evidence (code citations, pinning tests, flags) goes in one committed file, `docs/openspec-baseline.md`, never in a spec.
 
-A wrong baseline is worse than none: every later delta copies its requirement blocks, Reeve renders them into ticket bodies, and `openspec archive` matches them by name. The quality bar is `${CLAUDE_SKILL_DIR}/quality-checklist.md`; the evidence format is `${CLAUDE_SKILL_DIR}/evidence-format.md`. Read both before Step 3.
+A wrong baseline is worse than none: every later delta copies its requirement blocks, a ticket generator may render them into ticket bodies, and `openspec archive` matches them by name. The quality bar is `${CLAUDE_SKILL_DIR}/quality-checklist.md`; the evidence format is `${CLAUDE_SKILL_DIR}/evidence-format.md`. Read both before Step 3.
 
 This skill is standalone and interactive. No ticket workflow (`auto-ticket`, `work-ticket`, `finish-ticket`, or any `auto-*` agent) runs it.
 
@@ -62,7 +62,7 @@ Then inventory entry points by search, not by reading everything: HTTP routes an
 
 Propose the map, using the capability rules in the quality checklist. For each capability:
 
-- name: single-segment kebab-case, a behavior noun, not on Reeve's routing word list;
+- name: single-segment kebab-case, a behavior noun, not on the routing word list in `quality-checklist.md`;
 - purpose: one line stating observable behavior;
 - implementing files and the tests that may pin it;
 - estimated requirement count (3 to 12; otherwise split or merge).
@@ -95,7 +95,7 @@ For each capability, applying `${CLAUDE_SKILL_DIR}/quality-checklist.md` item by
 
 **One mode:** write only `openspec/specs/<name>/spec.md` and that capability's section, replacing the section if it exists and appending it otherwise. If the evidence file's header names a different commit than `$BASELINE_SHA`, put `Baseline commit: $BASELINE_SHA` as the section's first line. Update the capability's row in the map table (add it if the map never listed it), add a `not yet specified` row for each neighbor the map does not list, and list each behavior excluded to a neighbor under that neighbor in `### Not specified`. If the evidence file does not exist yet, create it with the header, the map (the capability's row and its neighbors' rows), `### Not specified`, `### Secrets in configuration`, and the section. Leave every other spec and section alone.
 
-**`openspec/config.yaml`:** if it holds no top-level `context:` block (the template `openspec init` writes has none, only comments), replace the whole file with `schema: spec-driven` and a `context:` block of 20 to 30 lines: what the project is, the stack, the build and test commands, that `openspec/specs/` describes current behavior at the commit named in `docs/openspec-baseline.md` and that evidence lives there, that a behavior change ships as a change with delta specs folded in by `openspec archive` (direct edits to `openspec/specs/` only to baseline a capability or correct a baseline error), that requirement and scenario names are identifiers (name by concern and condition), the Reeve constraints (one-segment kebab-case capability folders, requirement bodies under 500 characters, at most 4 scenarios per requirement), and never to write secrets into a spec. Keep an existing `context:` and add only missing points.
+**`openspec/config.yaml`:** if it holds no top-level `context:` block (the template `openspec init` writes has none, only comments), replace the whole file with `schema: spec-driven` and a `context:` block of 20 to 30 lines: what the project is, the stack, the build and test commands, that `openspec/specs/` describes current behavior at the commit named in `docs/openspec-baseline.md` and that evidence lives there, that a behavior change ships as a change with delta specs folded in by `openspec archive` (direct edits to `openspec/specs/` only to baseline a capability or correct a baseline error), that requirement and scenario names are identifiers (name by concern and condition), the spec shape constraints (one-segment kebab-case capability folders, requirement bodies under 500 characters, at most 4 scenarios per requirement), and never to write secrets into a spec. Keep an existing `context:` and add only missing points.
 
 ## Step 6: Checks
 
@@ -119,7 +119,7 @@ On yes:
 3. `git add openspec docs/openspec-baseline.md`, then one commit: `docs(openspec): baseline <capabilities>` (comma-separated names; the repository's commit convention if it differs). No attribution lines.
 4. Invoke `/ccmagic:pr`. Take the description's counts (capabilities, requirements, scenarios, citations, untested) from the final `ccm-baseline-check` JSON (`specs`, `requirements`, `scenarios`, `citations`) and quote them, not from the session's own tally; `untested` is the count of scenario lines marked `UNTESTED`. The description's first section is the capability map, copied from the evidence file; the second is the Stop 2 review summary; then a line pointing at `docs/openspec-baseline.md` as the evidence and saying `/ccmagic:spec-baseline --check` reports stale citations later.
 
-On a repository Reeve governs, the PR lands at whatever tier its policy gives `openspec/**`; keep baseline specs out of any tier that merges without review.
+On a repository an external merge gate governs, the PR lands at whatever tier its policy gives `openspec/**`; keep baseline specs out of any tier that merges without review.
 
 ## Error handling
 

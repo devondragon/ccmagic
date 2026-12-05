@@ -2,7 +2,7 @@
 name: finish-ticket
 description: Closes out a development ticket end-to-end. Detects the tracker (Linear, GitHub Issues, or JIRA) and the ticket from the current branch, sanity-checks the PR, confirms disposition (Done by default, or QA when configured/requested), merges the PR, and updates the ticket with a comment, PR link, and final status.
 user-invocable: true
-allowed-tools: Read(*), Edit(*), Bash(git:*, gh:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-context *), Bash(ccm-context *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-merge-gate *), Bash(ccm-merge-gate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-ci-status *), Bash(ccm-ci-status *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope *), Bash(ccm-openspec-scope *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta *), Bash(ccm-spec-delta *), Glob(*), Grep(*), AskUserQuestion(*), Skill(*)
+allowed-tools: Read(*), Edit(*), Bash(git:*, gh:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-context *), Bash(ccm-context *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-merge-gate *), Bash(ccm-merge-gate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-ci-status *), Bash(ccm-ci-status *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-ext *), Bash(ccm-ext *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta *), Bash(ccm-spec-delta *), Glob(*), Grep(*), AskUserQuestion(*), Skill(*)
 argument-hint: "[--qa]"
 model: sonnet
 ---
@@ -12,6 +12,8 @@ model: sonnet
 Given the current branch, finishes a ticket end-to-end: sanity-checks the PR, confirms the right disposition, merges, and updates the ticket. Works with Linear, GitHub Issues, or JIRA.
 
 **On invocation, announce:** "I'll resolve the tracker, detect the ticket from this branch, sanity-check the PR, recommend a disposition (Done unless QA is configured), merge after your confirmation, and update the ticket."
+
+An extension can add rules to this skill at each line marked **Extension point** (`docs/extensions.md`). With no active extension, every such line is a no-op.
 
 ## Sacred Rule: Never Guess Ticket Content
 
@@ -30,7 +32,7 @@ If `.claude/ccmagic.local.md` exists at the repo root (`git rev-parse --show-top
 - `ticket_id_regex:` — defaults to `[A-Z][A-Z0-9]+-[0-9]+`
 - `github_repo:` — `owner/repo` (only used when tracker is GitHub)
 - `default_qa_workflow:` — if `true`, the QA path is on by default
-- `merge_owner:` — `self` (default) | `reeve`. With `reeve`, this repo's merges belong to an external gate (Reeve). The autonomous path hands the PR off instead of merging (see *Autonomous mode → Merge hand-off*); the interactive path offers the hand-off at Step 5.
+- `merge_owner:` — `self` (default), or the name of an external gate. With any value other than `self`, this repo's merges belong to that gate. The autonomous path hands the PR off instead of merging (see *Autonomous mode → Merge hand-off*); the interactive path offers the hand-off at Step 5.
 - `merge_handoff_state:` — tracker state a handed-off ticket moves to. Default `Awaiting Merge`. Linear and JIRA only; on GitHub Issues the hand-off applies the label `awaiting-merge` instead.
 - `draft_until_finish:` `false` (default) | `true`. With `true`, the PR was opened as a draft, and Step 5b marks it ready for review before the merge or the hand-off.
 
@@ -134,7 +136,7 @@ It exits 0 when the PR may merge and 1 when it may not, and prints JSON:
 
 - `blockers`: each reason the PR can't merge. It covers: the PR isn't `OPEN`; it is `CONFLICTING`, or GitHub still reports `UNKNOWN` mergeability after a few re-reads; CI isn't green; a reviewer's latest review is `CHANGES_REQUESTED`.
 - `warnings`: currently only "no approving review". A PR can proceed without an approval; show the warning.
-- `ci`: the full `ccm-ci-status` result. `ci.status` is `green`, `no-ci` (no workflows and no required checks), `failed`, `pending`, `not-registered` (CI configured but nothing has reported for this commit yet), `conflicting` (nothing has reported and the PR conflicts with its base, so GitHub will not run its `pull_request` workflows; the conflict is already a blocker, so do not wait), or `unreadable`. `ci.checks` lists each check with its bucket, for the report. The script already falls back to the Actions and commit-status APIs when a fine-grained PAT gets HTTP 403 on check runs, so a 403 is never on its own a reason to call CI failed or to ask anyone to look at the checks. Checks the repository's `.reeve/policy.yml` lists under `ci.ignore` on the PR's base branch are advisory (the rule Reeve's merge gate applies): the script sets them aside, so a listed check that failed or is still running is neither a blocker nor waited on, and lists them in `ci.advisory` for the report. Any unlisted red check is still a blocker. Do not re-judge an advisory check as failing CI.
+- `ci`: the full `ccm-ci-status` result. `ci.status` is `green`, `no-ci` (no workflows and no required checks), `failed`, `pending`, `not-registered` (CI configured but nothing has reported for this commit yet), `conflicting` (nothing has reported and the PR conflicts with its base, so GitHub will not run its `pull_request` workflows; the conflict is already a blocker, so do not wait), or `unreadable`. `ci.checks` lists each check with its bucket, for the report. The script already falls back to the Actions and commit-status APIs when a fine-grained PAT gets HTTP 403 on check runs, so a 403 is never on its own a reason to call CI failed or to ask anyone to look at the checks. Checks an active extension's CI policy lists under `ignore` (the `ci-policy` point, `docs/extensions.md`) are advisory: the script sets them aside, so a listed check that failed or is still running is neither a blocker nor waited on, and lists them in `ci.advisory` for the report. Any unlisted red check is still a blocker. Do not re-judge an advisory check as failing CI.
 
 If `ci.status` is `pending` or `not-registered`, wait for CI rather than reporting it as a blocker yet:
 
@@ -146,27 +148,15 @@ Each call returns within ten minutes. If it returns `"call_again": true`, run th
 
 The `PreToolUse` hook enforces the same gate: in an autonomous run, `gh pr merge` is denied while `ccm-merge-gate` fails. Interactively the hook only enforces the gate when `merge_guard: on` is set; see Step 6.
 
-<!-- ccmagic:spec-only -->
-**Only when the grounding block has a `spec:` section** (a Reeve spec ticket, contract §2). Check the PR's OpenSpec files with the merge gate's file rules before any merge or hand-off. Run `git fetch origin {baseRefName}` and then the check, each as its own Bash call:
+**Extension point `finish.preflight`.** Read this section of each active extension's `finish-ticket` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
 
-```bash
-"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope" {spec.change} {spec.section} origin/{baseRefName}
-```
-
-It judges the branch's HEAD against the base branch tip. Anything but exit 0 is a blocker, `spec scope check failed ({rule}): {detail}` (or `cannot run the spec scope check: {detail}` when it printed no `rule`), listed with the merge gate's blockers; in autonomous mode it is a `needs-human` like any blocker, and the PR is neither merged nor handed off.
-<!-- /ccmagic:spec-only -->
-
-<!-- ccmagic:plain-delta -->
 **Only when the base has `openspec/specs/` and the grounding block has no `spec:` section** (a plain ticket in a repository with OpenSpec specs). Check the PR's OpenSpec files with the merge gate's plain-delta rules before any merge or hand-off. Run `git fetch origin {baseRefName}`, then `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta" applies origin/{baseRefName}`, each as its own Bash call (the bare name `ccm-spec-delta` only when the path form is not found or is denied). When its `applies` is `true`, run:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta" scope {TICKET-ID} origin/{baseRefName}
 ```
 
-When the ticket description contains `openspec archive`, first pass the description to `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta" approval origin/{baseRefName}` on stdin, through a quoted heredoc as work-ticket Step 5 shows (delimiter `CCM_TICKET_EOF`). When its `approval` is `true`, the ticket is a requirements approval's archive ticket (RV-136), which Reeve's gate judges by the archive rules: run `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope" --approval {change} archive origin/{baseRefName}` in place of the `scope` call above. Anything but exit 0 is a blocker, `approval archive check failed ({rule}): {detail}` (or `cannot run the approval archive check: {detail}` when it printed no `rule`), handled like the blocker below.
-
 The `scope` call judges the branch's HEAD from its merge base with the base branch and replays the archive. Anything but exit 0 is a blocker, `spec delta check failed ({rule}): {detail}` (or `cannot run the spec delta check: {detail}` when it printed no `rule`), listed with the merge gate's blockers; in autonomous mode it is a `needs-human` like any blocker, and the PR is neither merged nor handed off.
-<!-- /ccmagic:plain-delta -->
 
 ### 3d. Scope Alignment
 Run:
@@ -177,7 +167,7 @@ git diff {baseRefName}...HEAD --stat
 
 Compare the commit history and file changes against the ticket title and description. Briefly assess whether the work looks complete relative to the ticket scope. Look for obvious gaps (e.g., ticket mentions a UI change but only backend files changed), scope creep (many unrelated files changed), and incomplete implementation signals (TODO comments, skipped tests, WIP commits).
 
-**Review covers the PR head (RV-178).** A push after the last review (a fix of a finding, PR feedback, a base merge) leaves the head unreviewed, and a merge gate that binds the review to the head (Reeve parks any other head as `review-not-clean`) rejects the old report. Unless orchestrated, read `${CLAUDE_PLUGIN_ROOT}/skills/work-ticket/review-head.md` and run its check, as its *In /ccmagic:finish-ticket* section says, before Step 5b, the merge, or the hand-off: it reads the PR head with `gh pr view {pr_number} --json headRefOid,headRefName`, takes the newest posted review from this run's own login, and requires its `head:` to equal the PR head with `status: clean`. Report the result on the `Review head:` line in 3e.
+**Review covers the PR head.** A push after the last review (a fix of a finding, PR feedback, a base merge) leaves the head unreviewed, and a merge gate that binds the review to the head (it may park any other head as `review-not-clean`) rejects the old report. Unless orchestrated, read `${CLAUDE_PLUGIN_ROOT}/skills/work-ticket/review-head.md` and run its check, as its *In /ccmagic:finish-ticket* section says, before Step 5b, the merge, or the hand-off: it reads the PR head with `gh pr view {pr_number} --json headRefOid,headRefName`, takes the newest posted review from this run's own login, and requires its `head:` to equal the PR head with `status: clean`. Report the result on the `Review head:` line in 3e.
 
 ### 3e. Report
 
@@ -226,7 +216,7 @@ The QA path is selected when **any** of these are true:
 
 If none of these are true, **go directly to Done** — don't ask, don't recommend QA, don't try to find a QA assignee.
 
-**If `merge_owner: reeve`:** the disposition question does not apply. Reeve owns the merge, so the ticket moves to `merge_handoff_state` at Step 7 and any QA happens after Reeve's merge, outside this skill. Skip the QA path and its assignee lookup and go to Step 5. If `--qa` was passed together with `merge_owner: reeve`, say the two conflict and ask whether to `merge here anyway` (QA path as normal) or `hand off` (QA deferred; no QA assignee is set here). Absent the key, this paragraph does not apply.
+**If `merge_owner` is not `self`:** the disposition question does not apply. The external gate owns the merge, so the ticket moves to `merge_handoff_state` at Step 7 and any QA happens after the gate's merge, outside this skill. Skip the QA path and its assignee lookup and go to Step 5. If `--qa` was passed together with a `merge_owner` other than `self`, say the two conflict and ask whether to `merge here anyway` (QA path as normal) or `hand off` (QA deferred; no QA assignee is set here). Absent the key, this paragraph does not apply.
 
 ### When the QA path is selected
 
@@ -262,7 +252,7 @@ First, **determine the merge strategy** so the confirmation reflects what will a
 - **Feature and bugfix branches** (`feature/...`, `bugfix/...`, `hotfix/...`, `chore/...`) → squash merge (`--squash`).
 - **Release branches** (`release/...`) → merge commit (`--merge`).
 
-**If `merge_owner: reeve`:** the default action is a hand-off, not a merge. Show `Merge:     Hand off to reeve (no merge here; ticket moves to "{merge_handoff_state}")` in the summary and offer `(yes / merge here anyway / no)`. "Merge here anyway" continues with the normal Step 6; "yes" skips Step 6 and takes the hand-off branch of Step 7. Absent the key, this paragraph does not apply and nothing below changes.
+**If `merge_owner` is not `self`:** the default action is a hand-off, not a merge. Show `Merge:     Hand off to {merge_owner} (no merge here; ticket moves to "{merge_handoff_state}")` in the summary and offer `(yes / merge here anyway / no)`. "Merge here anyway" continues with the normal Step 6; "yes" skips Step 6 and takes the hand-off branch of Step 7. Absent the key, this paragraph does not apply and nothing below changes.
 
 Then present a complete summary of what you're about to do:
 
@@ -276,7 +266,7 @@ Action:    Move ticket to "{target_status | merge_handoff_state}"
 {If QA path:}
 QA:        Assign to {qa_person_name}
 
-Proceed? {(yes / no / change something) | with merge_owner: reeve: (yes / merge here anyway / no)}
+Proceed? {(yes / no / change something) | with merge_owner other than self: (yes / merge here anyway / no)}
 ```
 
 Wait for explicit confirmation. If the user says "no" or wants to change something, address their concern and re-confirm before proceeding.
@@ -291,13 +281,13 @@ This runs on both paths, after Step 3's gate passes and Step 5's confirmation, a
 
 The PR is ready only when the second read prints `false`. A failed `gh pr ready`, a failed read, or a PR still a draft stops the finish: do not merge and do not hand off. Interactively, say so with the command's first error line and stop. In autonomous mode, return `needs-human` with `reason: draft_until_finish: could not mark PR #{pr_number} ready for review: {first error line, or "still a draft after gh pr ready"}`. If the first read prints `false` (the PR was already ready, as when a person marked it), go on.
 
-With `merge_owner: self`, marking the PR ready can start checks that run on GitHub's `ready_for_review` event. After `gh pr ready`, run Step 3's merge gate once more, waiting out `pending` or `not-registered` CI as Step 3 describes, and merge only if it exits 0; a blocker is `needs-human` in autonomous mode, as at Step 3. With `merge_owner: reeve` skip that second gate: Reeve checks CI on the head again before it merges.
+With `merge_owner: self`, marking the PR ready can start checks that run on GitHub's `ready_for_review` event. After `gh pr ready`, run Step 3's merge gate once more, waiting out `pending` or `not-registered` CI as Step 3 describes, and merge only if it exits 0; a blocker is `needs-human` in autonomous mode, as at Step 3. With a `merge_owner` other than `self` skip that second gate: the external gate checks CI on the head again before it merges.
 
 ---
 
 ## Step 6: Merge the PR
 
-**If you took the hand-off at Step 5, or `merge_owner: reeve` applies in autonomous mode, skip this step entirely. Nothing is merged on that path.**
+**If you took the hand-off at Step 5, or `merge_owner` is not `self` in autonomous mode, skip this step entirely. Nothing is merged on that path.**
 
 Use the merge strategy you determined in Step 5.
 
@@ -339,12 +329,12 @@ Run `gh pr view {pr_number} --json state,mergedAt,mergeCommit` and confirm `stat
 
 ## Step 7: Update the Ticket
 
-### Hand-off branch (`merge_owner: reeve` and the PR was not merged here)
+### Hand-off branch (`merge_owner` other than `self`, and the PR was not merged here)
 
 Post this comment to the ticket instead of the closing comment, using the same per-tracker mechanism the sections below use for the closing comment (Linear: the Linear MCP comment tool; GitHub: `gh issue comment {N}`; JIRA: the Atlassian MCP comment tool). Under prompt-relay (contract §7) or when orchestrated (contract §8), do not post it; include its composed content in this skill's final output so the orchestrator's summary carries it.
 
 ````markdown
-## Ready for merge, handed off to Reeve
+## Ready for merge, handed off to {merge_owner}
 
 **PR:** [{pr_title}]({pr_url})
 **Base:** `{baseRefName}`
@@ -354,12 +344,12 @@ Post this comment to the ticket instead of the closing comment, using the same p
 ### Summary of changes
 {2-4 bullet points derived from the PR body / commit log}
 
-Reeve classifies this PR against `.reeve/policy.yml`, re-checks CI, and merges or parks it. Nothing was merged by this run.
+The merge gate checks this PR against its own policy, re-checks CI, and merges or parks it. Nothing was merged by this run.
 ````
 
-The Preflight line reports what Step 3 actually observed. If the user chose to proceed past a Step 3 blocker interactively, name the blocker there rather than asserting green; Reeve re-checks CI and mergeability before it merges.
+The Preflight line reports what Step 3 actually observed. If the user chose to proceed past a Step 3 blocker interactively, name the blocker there rather than asserting green; the merge gate re-checks CI and mergeability before it merges.
 
-Then transition the ticket to `merge_handoff_state` by **exact** state-name match (no fallbacks: not Done, not Merged, not In Review). On JIRA this is a transition to the status with that exact name from the list fetched in Step 2, scoped to the project. If no state with that name exists on the team (or project), do not transition and do not merge; in autonomous mode emit `needs-human` with `reason: merge_owner is reeve but state "{merge_handoff_state}" does not exist on {team}`; interactively, say so and stop. Under prompt-relay or when orchestrated, report `requested_state: {merge_handoff_state}` in the handshake instead of transitioning (the orchestrator does the exact-name check). On GitHub Issues, apply the label `awaiting-merge` (create it first if missing: `gh label create "awaiting-merge" 2>/dev/null || true`, then `gh issue edit {N} --add-label "awaiting-merge"`) and leave the issue open. Skip the rest of Step 7 and go to Step 8.
+Then transition the ticket to `merge_handoff_state` by **exact** state-name match (no fallbacks: not Done, not Merged, not In Review). On JIRA this is a transition to the status with that exact name from the list fetched in Step 2, scoped to the project. If no state with that name exists on the team (or project), do not transition and do not merge; in autonomous mode emit `needs-human` with `reason: merge_owner is {merge_owner} but state "{merge_handoff_state}" does not exist on {team}`; interactively, say so and stop. Under prompt-relay or when orchestrated, report `requested_state: {merge_handoff_state}` in the handshake instead of transitioning (the orchestrator does the exact-name check). On GitHub Issues, apply the label `awaiting-merge` (create it first if missing: `gh label create "awaiting-merge" 2>/dev/null || true`, then `gh issue edit {N} --add-label "awaiting-merge"`) and leave the issue open. Skip the rest of Step 7 and go to Step 8.
 
 Compose the closing comment first (same body for all trackers):
 
@@ -421,7 +411,7 @@ Report the completed outcome:
 {## Ticket closed out | ## Handed off for merge}
 
 Ticket:  {TICKET-ID} — "{ticket title}"
-PR:      #{pr_number} {merged → {baseRefName} | handed off to reeve, open against {baseRefName}}
+PR:      #{pr_number} {merged → {baseRefName} | handed off to {merge_owner}, open against {baseRefName}}
 Status:  Moved to "{target_status | merge_handoff_state}"
 {If a linked worktree:}
 Worktree: left in place at {path}
@@ -456,20 +446,20 @@ Absent all three, run the interactive path exactly as documented above. Also rea
 - **Step 5b (Mark ready, `draft_until_finish: true` only):** mark the PR ready for review before the merge, as Step 5b says; a failure is `needs-human`, and the run neither merges nor hands off.
 - **Step 6 (Merge conflicts):** auto-resolve **trivial** conflicts (version bumps, import lists, config values) exactly as Step 6 already describes. A **business-logic** conflict → `needs-human` (do not merge; leave the branch unmerged, `reason` names the conflicting files). After the push of a resolved merge, merge only with a clean review of the new head (standalone); when orchestrated, return `needs-human` instead of merging (`merge-conflicts.md`, item 6).
 
-### Merge hand-off (`merge_owner: reeve`)
+### Merge hand-off (`merge_owner` other than `self`)
 
-When `merge_owner` resolves to `reeve`, the run **never merges**. The Step 3 merge gate still runs as a preflight and still parks on any blocker exactly as above (a red or conflicting PR is not handed off). When the gate is satisfied: skip Step 4's disposition question (its `--qa` conflict rule still applies), Step 5, and Step 6 entirely (no `gh pr merge`, no branch deletion). With `draft_until_finish: true`, run Step 5b first and hand off only once the PR is ready for review; a failure there is `needs-human`, never a hand-off of a draft. Then take the *Hand-off branch* of Step 7, and emit:
+When `merge_owner` resolves to any value other than `self`, the run **never merges**. The Step 3 merge gate still runs as a preflight and still parks on any blocker exactly as above (a red or conflicting PR is not handed off). When the gate is satisfied: skip Step 4's disposition question (its `--qa` conflict rule still applies), Step 5, and Step 6 entirely (no `gh pr merge`, no branch deletion). With `draft_until_finish: true`, run Step 5b first and hand off only once the PR is ready for review; a failure there is `needs-human`, never a hand-off of a draft. Then take the *Hand-off branch* of Step 7, and emit:
 
 ```
 status: done
-reason: handed off to reeve; PR #{pr_number} awaiting merge
+reason: handed off to {merge_owner}; PR #{pr_number} awaiting merge
 follow_ups: []
 requested_state: <{merge_handoff_state} when orchestrated or under prompt-relay; omit otherwise>
 ```
 
-**Red CI hand-off (RV-165).** Only when the grounding block carries `ci_handoff: true` (the orchestrator found CI red and no failure attributable to the PR), run the Step 3 merge gate as `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-merge-gate" {pr_number} --red-ci-handoff` instead. It reads the attribution again (`ccm-ci-status` with `--attribute`) and drops the red-CI blocker only under `merge_owner: reeve` when every counted failure is an Actions job whose log cannot be read or a check the base branch's tip fails too; every other blocker still blocks. When it exits 0 with a `ci_handoff` object, hand off as above with the reason `handed off to reeve; PR #{pr_number} awaiting merge; CI red, {ci_handoff.reason}`, and the hand-off comment's Preflight names the failing checks. When it refuses (`ci_handoff_refused`), return `needs-human` with the blockers. Without the line, never pass the flag.
+**Red CI hand-off.** Only when the grounding block carries `ci_handoff: true` (the orchestrator found CI red and no failure attributable to the PR), run the Step 3 merge gate as `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-merge-gate" {pr_number} --red-ci-handoff` instead. It reads the attribution again (`ccm-ci-status` with `--attribute`) and drops the red-CI blocker only under a `merge_owner` other than `self` when every counted failure is an Actions job whose log cannot be read or a check the base branch's tip fails too; every other blocker still blocks. When it exits 0 with a `ci_handoff` object, hand off as above with the reason `handed off to {merge_owner}; PR #{pr_number} awaiting merge; CI red, {ci_handoff.reason}`, and the hand-off comment's Preflight names the failing checks. When it refuses (`ci_handoff_refused`), return `needs-human` with the blockers. Without the line, never pass the flag.
 
-The `reason` must begin with the exact text `handed off to reeve`; `/ccmagic:auto-ticket` keys on it. A missing `merge_handoff_state` on the team is `needs-human` (Step 7 hand-off branch), never a fallback merge. Absent the key, or with `merge_owner: self`, this section does not apply and the run merges as documented above.
+The `reason` must begin with the exact text `handed off to {merge_owner}`, with the configured value as written; `/ccmagic:auto-ticket` keys on it. A missing `merge_handoff_state` on the team is `needs-human` (Step 7 hand-off branch), never a fallback merge. Absent the key, or with `merge_owner: self`, this section does not apply and the run merges as documented above.
 
 ### Route-and-stop (park the ticket) — top-level entry points only
 
@@ -489,7 +479,7 @@ follow_ups: []
 requested_state: <Done when orchestrated or under prompt-relay; omit otherwise>
 ```
 
-`done` = PR merged, ticket moved to Done, closing comment posted; or, with `merge_owner: reeve`, PR left open, ticket moved to `merge_handoff_state`, hand-off comment posted, and `reason` beginning `handed off to reeve`. When orchestrated (contract §8) or under prompt-relay (contract §7), `done` = merged (or handed off), with the target state in `requested_state:`; the orchestrator or the harness owns the actual move and comment.
+`done` = PR merged, ticket moved to Done, closing comment posted; or, with `merge_owner` other than `self`, PR left open, ticket moved to `merge_handoff_state`, hand-off comment posted, and `reason` beginning `handed off to {merge_owner}`. When orchestrated (contract §8) or under prompt-relay (contract §7), `done` = merged (or handed off), with the target state in `requested_state:`; the orchestrator or the harness owns the actual move and comment.
 
 ---
 
