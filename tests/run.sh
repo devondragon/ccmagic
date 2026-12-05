@@ -133,7 +133,10 @@ check() {
 }
 
 jqval() { jq -r "$1" <<<"$OUT"; }
-denied() { [ "$(jq -r '.hookSpecificOutput.permissionDecision // "allow"' <<<"${OUT:-{\}}")" = deny ] && echo deny || echo allow; }
+jqc() { jq -c "$1" <<<"$OUT"; }
+# outjson: OUT, or {} when the hook printed nothing (it allowed the call).
+outjson() { if [ -n "${OUT:-}" ]; then printf '%s' "$OUT"; else printf '{}'; fi; }
+denied() { [ "$(outjson | jq -r '.hookSpecificOutput.permissionDecision // "allow"')" = deny ] && echo deny || echo allow; }
 
 t() {
   local name=$1
@@ -1621,7 +1624,7 @@ run_stop_hook() {
     '{hook_event_name: "SubagentStop", agent_type: $a, last_assistant_message: $m, stop_hook_active: $active}' |
     ${HOOK_BASH:-bash} "$HOOKS/subagent-stop-handshake.sh" 2>"$T/stderr") && RC=0 || RC=$?
 }
-blocked() { [ "$(jq -r '.decision // "allow"' <<<"${OUT:-{\}}")" = block ] && echo block || echo allow; }
+blocked() { [ "$(outjson | jq -r '.decision // "allow"')" = block ] && echo block || echo allow; }
 
 stop_valid_handshake_passes() {
   run_stop_hook $'Pushed 2 commits.\n\n```\nstatus: done\nreason: pushed 2 commits\nfollow_ups: []\n```' ccmagic:auto-push
@@ -3837,7 +3840,7 @@ ticket_url_base: https://github.com/acme/app/issues/'
 
 doctor_quick_only_project_areas() {
   run "$BIN/ccm-doctor" --quick
-  check "$(jq -rs 'map(.area) | unique | join(",")' <<<"$OUT")" "Configuration,Project setup"
+  check "$(jq -rs 'map(.area) | unique | join(",")' <<<"$OUT")" "Configuration,Extensions,Project setup"
 }
 
 doctor_plugin_files_and_skills() {
@@ -5726,8 +5729,32 @@ skills_hooks_only_accept_tasks_done() {
     grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' || true)
   check "$changed" "+#   tasks_done: [ids]            (optional: work step on a Reeve spec ticket only)
 +#   spec_delta: none | <folder>  (optional: work step on a plain ticket in a repo with specs)
++#   <key>: <value>               (optional: a key an active extension declares
++#                                 in its manifest's handshake_keys, docs/extensions.md)
+-# ccm_handshake_problem ALLOWED: read text on stdin and print what is wrong
+-# with the handshake that ends it, or nothing when it is valid. ALLOWED is a
+-# space-separated list of accepted status values; each caller passes its own.
++_ccm_handshake_dir=\$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")\" && pwd)
++
++# ccm_handshake_extra_keys: the handshake keys the active extensions declare,
++# space-separated, or nothing when none are active or they cannot be read.
++ccm_handshake_extra_keys() {
++  \"\$_ccm_handshake_dir/../bin/ccm-ext\" handshake-keys 2>/dev/null | grep -E '^[a-z][a-z0-9_]*\$' | tr '\\n' ' ' || true
++}
++
++# ccm_handshake_problem ALLOWED [EXTRA]: read text on stdin and print what is
++# wrong with the handshake that ends it, or nothing when it is valid. ALLOWED
++# is a space-separated list of accepted status values; each caller passes its
++# own. EXTRA is a space-separated list of more accepted keys, by default the
++# active extensions' keys (ccm_handshake_extra_keys).
+-  awk -v allowed=\"\$1\" '
++  local extra
++  if [ \$# -ge 2 ]; then extra=\$2; else extra=\$(ccm_handshake_extra_keys); fi
++  awk -v allowed=\"\$1\" -v extra=\"\$extra\" '
++    BEGIN { m = split(extra, ek, \" \"); for (i = 1; i <= m; i++) xk[ek[i]] = 1 }
 +        if (l ~ /^[[:space:]]*tasks_done:/) continue
 +        if (l ~ /^[[:space:]]*spec_delta:/) continue
++        if (match(l, /^[[:space:]]*[a-z][a-z0-9_]*:/)) { k = substr(l, RSTART, RLENGTH - 1); sub(/^[[:space:]]+/, \"\", k); if (k in xk) continue }
 +#   Review stats: \`ccm-review-route --record\` without \`--local\`.
 +#     Autonomous: denied. The tracked context/review-stats.json it would modify
 +#     gets committed after the review, moving the PR head off the reviewed
@@ -8609,12 +8636,162 @@ harness_docker_env_passes_proxy_not_secrets() {
   check "$(grep -c 'GH_TOKEN' "$T/docker-env.txt" || true)" "0"
 }
 
+# ---- ccm-ext (docs/extensions.md) ------------------------------------------
+
+EXT_SAMPLE=$ROOT/tests/stubs/ext-sample
+
+ext_list_none_named_none_registered() {
+  CCM_EXTENSIONS='' run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .)" '0,{"required":[],"active":[],"inactive":[],"missing":[],"errors":[]}'
+}
+
+ext_registered_but_not_named_is_inactive() {
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" list
+  check "$RC,$(jqval '.active | length'),$(jqval '.inactive[0]')" "0,0,sample"
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" run check before-work
+  check "$RC,$(jqval '.results | length'),$(jqval .pass)" "0,0,true"
+}
+
+ext_named_and_registered_is_active() {
+  config 'extensions: [sample]'
+  CCM_EXTENSIONS=/nowhere:$EXT_SAMPLE run "$BIN/ccm-ext" list
+  check "$RC,$(jqval '.active[0].name'),$(jqval '.active[0].addenda["work-ticket"]')" "3,sample,$EXT_SAMPLE/addenda/work-ticket.md"
+  check "$(jqval '.errors[0].error')" "the registered directory does not exist"
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" list
+  check "$RC,$(jqval '.active[0].handshake_keys[0]'),$(jqval '.active[0].record_keys[0]')" "0,sample_key,sample"
+}
+
+ext_config_forms() {
+  local form
+  for form in 'extensions: sample' 'extensions: "sample"' 'extensions: [sample, sample]' 'extensions: [ sample ]'; do
+    config "$form"
+    CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" list
+    check "$(jqc .required),$(jqval '.active | length')" '["sample"],1'
+  done
+}
+
+ext_missing_required_fails_closed() {
+  config 'extensions: [sample, other]'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing)" '3,["other"]'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" run check before-work
+  check "$RC,$(jqval '.results[1].extension'),$(jqval '.results[1].status'),$(jqval '.results[1].detail')" \
+    "3,other,error,required by the config and not installed"
+}
+
+ext_named_from_base_branch_wins() {
+  config 'extensions: [sample]'
+  git add -A && git -c user.email=t@t -c user.name=t commit -qm cfg
+  git update-ref refs/remotes/origin/main HEAD
+  git switch -qc feature/ENG-1-x
+  config 'extensions: []'
+  CCM_EXTENSIONS=$EXT_SAMPLE CCM_CONFIG_BASE_REF=origin/main run "$BIN/ccm-ext" list
+  check "$(jqc .required)" '["sample"]'
+}
+
+ext_run_passes_args_stdin_and_env() {
+  config 'extensions: [sample]'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" run env a 'b c'
+  check "$RC,$(jqval '.results[0].output.args'),$(jqval '.results[0].output.ccm_root'),$(jqval '.results[0].output.ext_root')" \
+    "0,a b c,$ROOT,$EXT_SAMPLE"
+  OUT=$(printf 'text\nSAMPLE-BLOCK\n' | CCM_EXTENSIONS=$EXT_SAMPLE "$BIN/ccm-ext" run --stdin classify)
+  check "$(jqc '.results[0].output')" '{"grounding":{"sample":{"kind":"block"}}}'
+  OUT=$(printf 'plain ticket\n' | CCM_EXTENSIONS=$EXT_SAMPLE "$BIN/ccm-ext" run --stdin classify)
+  check "$(jqc '.results[0].output')" '{}'
+}
+
+ext_run_check_failure_and_handler_errors() {
+  config 'extensions: [sample]'
+  CCM_EXTENSIONS=$EXT_SAMPLE SAMPLE_CHECK_FAIL='tasks.md changed' run "$BIN/ccm-ext" run check pre-push
+  check "$RC,$(jqval .pass),$(jqval '.results[0].output.rule')" "1,false,sample-pre-push"
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" run nothing-here
+  check "$RC,$(jqval '.results[0].status')" "0,skipped"
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" run crash
+  check "$RC,$(jqval '.results[0].status'),$(jqval '.results[0].detail')" "3,error,handler exited 5: boom"
+  run "$BIN/ccm-ext" run 'Bad Point'
+  check "$RC" "4"
+}
+
+ext_manifest_errors() {
+  local bad=$T/bad
+  mkdir -p "$bad"
+  config 'extensions: [sample]'
+  echo '{"name":"sample","api":2,"handlers":"x"}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqval '.errors[0].error'),$(jqc .missing)" '3,extension.json has api 2; this ccmagic reads api 1,["sample"]'
+  echo 'not json' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$(jqval '.errors[0].error')" "extension.json is not valid JSON"
+  rm "$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$(jqval '.errors[0].error')" "no extension.json"
+}
+
+ext_rejects_paths_outside_the_root_and_duplicate_names() {
+  local bad=$T/bad twin=$T/twin
+  mkdir -p "$bad" "$twin"
+  config 'extensions: [sample]'
+  echo '{"name":"sample","api":1,"handlers":"../../bin/x"}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqval '.errors[0].error')" "3,extension.json names a path outside the plugin root"
+  echo '{"name":"sample","api":1,"handlers":"bin/x","addenda":{"work-ticket":"/etc/passwd"}}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$(jqval '.errors[0].error')" "extension.json names a path outside the plugin root"
+  cp -R "$EXT_SAMPLE/." "$twin/"
+  CCM_EXTENSIONS=$EXT_SAMPLE:$twin run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqval '.errors | length'),$(jqval '.errors[0].error')" \
+    '3,["sample"],2,another registered root also claims this name'
+  chmod -x "$twin/bin/sample-ext"
+  CCM_EXTENSIONS=$twin run "$BIN/ccm-ext" run check x
+  check "$RC,$(jqval '.results[0].detail')" "3,the handlers file is missing or not executable"
+}
+
+ext_context_lists_extensions() {
+  config 'extensions: [sample]'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-context" --offline
+  check "$RC,$(jqval '.extensions.active[0].name'),$(jqval '.config.extensions')" "0,sample,[sample]"
+  CCM_EXTENSIONS='' run "$BIN/ccm-context" --offline
+  check "$RC,$(jqc .extensions.missing)" '0,["sample"]'
+}
+
+ext_handshake_accepts_declared_keys_only_when_active() {
+  local msg=$'Done.\n\n```\nstatus: done\nreason: built it\nfollow_ups: []\nsample_key: 1\n```'
+  CCM_EXTENSIONS=$EXT_SAMPLE run_stop_hook "$msg" ccmagic:auto-work
+  check "$(blocked)" "block"
+  config 'extensions: [sample]'
+  CCM_EXTENSIONS=$EXT_SAMPLE run_stop_hook "$msg" ccmagic:auto-work
+  check "$(blocked)" "allow"
+  CCM_EXTENSIONS=$EXT_SAMPLE run_stop_hook "${msg/sample_key/other_key}" ccmagic:auto-work
+  check "$(blocked)" "block"
+}
+
+ext_ci_policy_from_extension() {
+  config 'extensions: [sample]'
+  pr_open
+  fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"advice","state":"FAILURE","bucket":"fail"}]' 1
+  fx check-runs '{"check_runs":[{"name":"test","app":{"slug":"github-actions"}},{"name":"advice","app":{"slug":"github-actions"}}]}'
+  CCM_EXTENSIONS=$EXT_SAMPLE SAMPLE_CI_POLICY='{"required":[],"ignore":[{"name":"advice","app":"github-actions"}]}' \
+    run "$BIN/ccm-ci-status" 7
+  check "$(jqval .status),$(jqval '.advisory[0].name')" "green,advice"
+  CCM_EXTENSIONS=$EXT_SAMPLE SAMPLE_CI_POLICY='{"error":"policy unreadable"}' run "$BIN/ccm-ci-status" 7
+  check "$(jqval .status),$(jqval .policy_note)" "failed,ci.ignore not applied: policy unreadable"
+}
+
+ext_doctor_reports_extensions() {
+  config 'extensions: [sample, other]'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-doctor" --quick
+  check "$RC" "1"
+  check "$(grep '"area":"Extensions"' <<<"$OUT" | jq -r '.level + " " + .message' | sed "s|$EXT_SAMPLE|ROOT|")" \
+    "OK sample: active (ROOT)
+FAIL other: named in extensions and not installed; ticket skills refuse to run without it"
+}
+
 # ---- run -------------------------------------------------------------------
 
 MIRRORS=$(mktemp -d)
 trap 'rm -rf "$MIRRORS"' EXIT
 
-for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|spec_block|scope|finish|baseline|propose|specpolish|specdelta|openspecver|harness|followup|acceptance|basesync)_'); do
+for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|spec_block|scope|finish|baseline|propose|specpolish|specdelta|openspecver|harness|followup|acceptance|basesync)_'); do
   t "$fn" "$fn"
 done
 

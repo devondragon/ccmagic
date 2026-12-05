@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# A stub ccmagic extension handler for tests/run.sh. Its behavior is set by
+# SAMPLE_* variables so each test can choose the answer.
+set -euo pipefail
+point=$1; shift
+case $point in
+  classify)
+    if grep -q 'SAMPLE-BLOCK' ; then echo '{"grounding":{"sample":{"kind":"block"}}}'; else echo '{}'; fi ;;
+  check)
+    if [ -n "${SAMPLE_CHECK_FAIL:-}" ]; then
+      jq -nc --arg s "$1" --arg d "$SAMPLE_CHECK_FAIL" '{pass: false, rule: ("sample-" + $s), detail: $d}'
+    else
+      echo '{"pass":true}'
+    fi ;;
+  ci-policy)
+    [ -n "${SAMPLE_CI_POLICY:-}" ] || exit 2
+    printf '%s\n' "$SAMPLE_CI_POLICY" ;;
+  env)
+    jq -nc --arg r "${CCM_ROOT:-}" --arg x "${CCM_EXT_ROOT:-}" --arg a "$*" '{ccm_root: $r, ext_root: $x, args: $a}' ;;
+  crash)
+    echo "boom" >&2; exit 5 ;;
+  *) exit 2 ;;
+esac

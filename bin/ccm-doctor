@@ -3,15 +3,15 @@
 #
 # Usage: ccm-doctor [--quick] [--plugin-root DIR]
 #
-#   --quick         only the project checks (areas "Project setup" and
-#                   "Configuration")
+#   --quick         only the project checks (areas "Project setup",
+#                   "Configuration", and "Extensions")
 #   --plugin-root   check this plugin directory instead of the one this
 #                   script lives in (used by tests)
 #
 # Prints one JSON object per line: {level, area, message, fix}.
 #   level  OK | WARN | INFO | FAIL
-#   area   Project setup, Configuration, Hooks and scripts, Git, Branch,
-#          Skills, Validation
+#   area   Project setup, Configuration, Extensions, Hooks and scripts, Git,
+#          Branch, Skills, Validation
 #   fix    one next step for the user, or null
 #
 # Configuration lines carry "KEY = VALUE" in message for the settings the
@@ -128,6 +128,32 @@ for key in tracker ticket_url_base ticket_id_regex default_qa_workflow github_re
   esac
   emit OK "$area" "$key = $shown"
 done
+
+# ---- Extensions (ccm-ext list, docs/extensions.md) -------------------------
+
+area="Extensions"
+if [ "$in_repo" = true ]; then
+  xout=$("$here/ccm-ext" list 2>/dev/null)
+  if ! jq -e '.active' <<<"$xout" >/dev/null 2>&1; then
+    emit WARN "$area" "ccm-ext list failed" "run ccm-ext list to see the error"
+  else
+    while IFS=$'\x1f' read -r kind name detail; do
+      case $kind in
+        active) emit OK "$area" "$name: active ($detail)" ;;
+        inactive) emit INFO "$area" "$name: installed, not named in extensions, so it does nothing here" ;;
+        missing) emit FAIL "$area" "$name: named in extensions and not installed; ticket skills refuse to run without it" "install the $name plugin, or remove it from extensions in .claude/ccmagic.local.md on the base branch" ;;
+        error) emit WARN "$area" "$name: $detail" "reinstall or update the plugin registered at that path" ;;
+      esac
+    done < <(jq -r '(.active[] | ["active", .name, .root]),
+                    (.inactive[] | ["inactive", .]),
+                    (.missing[] | ["missing", .]),
+                    (.errors[] | ["error", (.name // .root), .error]) | join("\u001f")' <<<"$xout")
+    jq -e '(.active + .inactive + .missing + .errors) | length > 0' <<<"$xout" >/dev/null \
+      || emit OK "$area" "none named in extensions, none installed"
+  fi
+else
+  emit INFO "$area" "skipped: not in a git repository"
+fi
 
 if [ "$quick" = true ]; then
   exit "$failed"

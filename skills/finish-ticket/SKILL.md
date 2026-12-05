@@ -63,7 +63,7 @@ Run:
 "${CLAUDE_PLUGIN_ROOT}/bin/ccm-context"
 ```
 
-It prints JSON with the current `branch`, the `ticket_id` parsed from it with `ticket_id_regex` (or an integer segment for GitHub), the open `pr`, whether this is a linked `worktree`, and the resolved `config`. Use those values; do not re-parse the branch yourself. Examples of what it extracts:
+It prints JSON with the current `branch`, the `ticket_id` parsed from it with `ticket_id_regex` (or an integer segment for GitHub), the open `pr`, whether this is a linked `worktree`, and the resolved `config`. Use those values; do not re-parse the branch yourself. If its `extensions.missing` is not empty, stop and name each one: the repository's config requires that extension and it is not installed (`docs/extensions.md`). Examples of what it extracts:
 
 - `feature/ENG-123-add-search` → `ENG-123` (Linear/JIRA)
 - `bugfix/PROJ-456-fix-cart` → `PROJ-456` (Linear/JIRA)

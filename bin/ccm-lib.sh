@@ -33,7 +33,8 @@ CCM_CONFIG_DEFAULTS='{
   "validate_types": "",
   "validate_test": "",
   "validate_build": "",
-  "visual_checklist": "on"
+  "visual_checklist": "on",
+  "extensions": ""
 }'
 
 # Print the frontmatter of a markdown file as a JSON object of string values.
@@ -126,15 +127,16 @@ ccm_project_config_source() {
   ccm_config_base_ref
 }
 
-# The keys that decide who merges. Whenever the base branch's copy of the
-# project config exists, they come from it (over the user file and the
-# defaults), never from the checkout or CCM_CONFIG_REF: a branch, or a work
-# step steered by ticket text, could otherwise set merge_owner: self and merge
-# past an external gate. Every other key keeps the checkout's precedence, so a
+# The keys that decide who merges and which extensions' rules a run must
+# follow. Whenever the base branch's copy of the project config exists, they
+# come from it (over the user file and the defaults), never from the checkout
+# or CCM_CONFIG_REF: a branch, or a work step steered by ticket text, could
+# otherwise set merge_owner: self and merge past an external gate, or drop an
+# extension whose checks that gate relies on. Every other key keeps the checkout's precedence, so a
 # branch can still change validate commands or loop limits it is judged by in
 # review.
 # shellcheck disable=SC2034 # used by ccm_config_json below
-CCM_BASE_ONLY_KEYS='["merge_owner", "merge_handoff_state"]'
+CCM_BASE_ONLY_KEYS='["merge_owner", "merge_handoff_state", "extensions"]'
 
 # Print the resolved config as JSON: defaults < user file < project file, with
 # CCM_BASE_ONLY_KEYS from the base branch's copy when it exists.

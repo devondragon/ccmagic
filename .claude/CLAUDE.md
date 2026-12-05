@@ -127,7 +127,7 @@ ccmagic/
 │   └── ccm-*                  # deterministic helpers skills call; print JSON
 │                              # (context, ci-status, merge-gate, pr-threads,
 │                              #  pr-reply, validate, review-route, review-guide,
-│                              #  post-review, doctor, external-review)
+│                              #  post-review, doctor, external-review, ext)
 ├── hooks/
 │   ├── hooks.json             # PreToolUse guard, SubagentStop handshake, PostToolUse commit format
 │   ├── pre-tool-use-guard.sh  # merge gate, force push, secrets, commit format, run record spec_delta
@@ -207,4 +207,5 @@ claude --plugin-dir ./
 - `$ARGUMENTS` works in skills for dynamic values.
 - `${CLAUDE_SKILL_DIR}` references supporting files in the skill directory.
 - `${CLAUDE_PLUGIN_ROOT}` references the plugin root (used in `hooks/hooks.json` and in skills' `bin/ccm-*` call sites and grants).
+- Extensions (`docs/extensions.md`, `bin/ccm-ext`) let another plugin add rules for one kind of repository. ccmagic's own files never name an extension. A change to a point's arguments or output, an anchor name, or the manifest's shape that an existing extension would break on raises `API` in `bin/ccm-ext` and the major version. `tests/stubs/ext-sample/` is the stub extension the tests use.
 - The `agents/auto-*.md` step agents have no tracker access: in an `/ccmagic:auto-ticket` run the orchestrator does every tracker read and write (`skills/auto-ticket/autonomous-contract.md` §8). Keep their "Returning your report" and "No tracker access" paragraphs identical across all six agents.
