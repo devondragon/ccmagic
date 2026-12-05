@@ -3840,7 +3840,7 @@ ticket_url_base: https://github.com/acme/app/issues/'
 
 doctor_quick_only_project_areas() {
   run "$BIN/ccm-doctor" --quick
-  check "$(jq -rs 'map(.area) | unique | join(",")' <<<"$OUT")" "Configuration,Project setup"
+  check "$(jq -rs 'map(.area) | unique | join(",")' <<<"$OUT")" "Configuration,Extensions,Project setup"
 }
 
 doctor_plugin_files_and_skills() {
@@ -5729,8 +5729,32 @@ skills_hooks_only_accept_tasks_done() {
     grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' || true)
   check "$changed" "+#   tasks_done: [ids]            (optional: work step on a Reeve spec ticket only)
 +#   spec_delta: none | <folder>  (optional: work step on a plain ticket in a repo with specs)
++#   <key>: <value>               (optional: a key an active extension declares
++#                                 in its manifest's handshake_keys, docs/extensions.md)
+-# ccm_handshake_problem ALLOWED: read text on stdin and print what is wrong
+-# with the handshake that ends it, or nothing when it is valid. ALLOWED is a
+-# space-separated list of accepted status values; each caller passes its own.
++_ccm_handshake_dir=\$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")\" && pwd)
++
++# ccm_handshake_extra_keys: the handshake keys the active extensions declare,
++# space-separated, or nothing when none are active or they cannot be read.
++ccm_handshake_extra_keys() {
++  \"\$_ccm_handshake_dir/../bin/ccm-ext\" handshake-keys 2>/dev/null | grep -E '^[a-z][a-z0-9_]*\$' | tr '\\n' ' ' || true
++}
++
++# ccm_handshake_problem ALLOWED [EXTRA]: read text on stdin and print what is
++# wrong with the handshake that ends it, or nothing when it is valid. ALLOWED
++# is a space-separated list of accepted status values; each caller passes its
++# own. EXTRA is a space-separated list of more accepted keys, by default the
++# active extensions' keys (ccm_handshake_extra_keys).
+-  awk -v allowed=\"\$1\" '
++  local extra
++  if [ \$# -ge 2 ]; then extra=\$2; else extra=\$(ccm_handshake_extra_keys); fi
++  awk -v allowed=\"\$1\" -v extra=\"\$extra\" '
++    BEGIN { m = split(extra, ek, \" \"); for (i = 1; i <= m; i++) xk[ek[i]] = 1 }
 +        if (l ~ /^[[:space:]]*tasks_done:/) continue
 +        if (l ~ /^[[:space:]]*spec_delta:/) continue
++        if (match(l, /^[[:space:]]*[a-z][a-z0-9_]*:/)) { k = substr(l, RSTART, RLENGTH - 1); sub(/^[[:space:]]+/, \"\", k); if (k in xk) continue }
 +#   Review stats: \`ccm-review-route --record\` without \`--local\`.
 +#     Autonomous: denied. The tracked context/review-stats.json it would modify
 +#     gets committed after the review, moving the PR head off the reviewed
@@ -8617,7 +8641,7 @@ harness_docker_env_passes_proxy_not_secrets() {
 EXT_SAMPLE=$ROOT/tests/stubs/ext-sample
 
 ext_list_none_named_none_registered() {
-  CCM_EXTENSIONS= run "$BIN/ccm-ext" list
+  CCM_EXTENSIONS='' run "$BIN/ccm-ext" list
   check "$RC,$(jqc .)" '0,{"required":[],"active":[],"inactive":[],"missing":[],"errors":[]}'
 }
 
@@ -8703,11 +8727,30 @@ ext_manifest_errors() {
   check "$(jqval '.errors[0].error')" "no extension.json"
 }
 
+ext_rejects_paths_outside_the_root_and_duplicate_names() {
+  local bad=$T/bad twin=$T/twin
+  mkdir -p "$bad" "$twin"
+  config 'extensions: [sample]'
+  echo '{"name":"sample","api":1,"handlers":"../../bin/x"}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqval '.errors[0].error')" "3,extension.json names a path outside the plugin root"
+  echo '{"name":"sample","api":1,"handlers":"bin/x","addenda":{"work-ticket":"/etc/passwd"}}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$(jqval '.errors[0].error')" "extension.json names a path outside the plugin root"
+  cp -R "$EXT_SAMPLE/." "$twin/"
+  CCM_EXTENSIONS=$EXT_SAMPLE:$twin run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqval '.errors | length'),$(jqval '.errors[0].error')" \
+    '3,["sample"],2,another registered root also claims this name'
+  chmod -x "$twin/bin/sample-ext"
+  CCM_EXTENSIONS=$twin run "$BIN/ccm-ext" run check x
+  check "$RC,$(jqval '.results[0].detail')" "3,the handlers file is missing or not executable"
+}
+
 ext_context_lists_extensions() {
   config 'extensions: [sample]'
   CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-context" --offline
   check "$RC,$(jqval '.extensions.active[0].name'),$(jqval '.config.extensions')" "0,sample,[sample]"
-  CCM_EXTENSIONS= run "$BIN/ccm-context" --offline
+  CCM_EXTENSIONS='' run "$BIN/ccm-context" --offline
   check "$RC,$(jqc .extensions.missing)" '0,["sample"]'
 }
 

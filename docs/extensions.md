@@ -97,6 +97,10 @@ A step agent's handshake may carry the keys in an active extension's `handshake_
 
 The run record's `ccmagic` object gets the keys the `record` handlers return. ccmagic writes its own keys first and never lets a handler replace one of them.
 
+## What ccm-ext trusts
+
+`ccm-ext` runs code from the roots listed in `CCM_EXTENSIONS`. That variable is set by SessionStart hooks, and anything able to add a hook or set the session's environment can already run commands in it, so `ccm-ext` adds no new way in. It does refuse what a mistake or a stale install could cause: a `handlers` or addendum path that is absolute or climbs out of its root with `..`, a handlers file that is missing or not executable, and a name that two registered roots both claim (neither is used, so a required name counts as missing).
+
 ## Versioning
 
 `api` changes only when a point's arguments or output, an anchor name, or the manifest's shape changes in a way an existing extension would break on. `ccm-ext` refuses a manifest with another `api` value and lists it under `errors`. A new point or a new anchor does not change `api`.

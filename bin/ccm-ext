@@ -15,7 +15,10 @@
 # registered extension is active; one that is registered but not named does
 # nothing.
 #
-# list: {required, active, inactive, missing, errors}. `active` holds one
+# list: {required, active, inactive, missing, errors}. A manifest whose
+#   handlers or addenda path is absolute or climbs out of its root with `..`
+#   is an error, and so is a name two registered roots both claim: neither
+#   root is used, and a required name is then missing. `active` holds one
 #   object per active extension: {name, root, api, addenda, handshake_keys,
 #   record_keys}, with each addendum as an absolute path. `missing` names the
 #   required extensions that are not registered. Exit 0 when nothing is
@@ -77,6 +80,8 @@ registered_json() {
       elif (.name | type) != "string" or (.name | test("^[a-z][a-z0-9-]*$") | not) then {root: $r, error: "extension.json has no valid name"}
       elif .api != $api then {root: $r, name: .name, error: ("extension.json has api " + (.api | tostring) + "; this ccmagic reads api " + ($api | tostring))}
       elif (.handlers | type) != "string" then {root: $r, name: .name, error: "extension.json has no handlers path"}
+      elif ([.handlers, ((.addenda // {}) | to_entries[] | .value)] | any(type != "string" or startswith("/") or test("(^|/)\\.\\.(/|$)")))
+        then {root: $r, name: .name, error: "extension.json names a path outside the plugin root"}
       else {name, root: $r, api, handlers: ($r + "/" + .handlers),
             addenda: ((.addenda // {}) | with_entries(.value = ($r + "/" + .value))),
             handshake_keys: (.handshake_keys // []), record_keys: (.record_keys // [])}
@@ -86,7 +91,12 @@ registered_json() {
 
 list_json() {
   jq -nc --argjson req "$(required_json)" --argjson reg "$(registered_json)" '
-    ($reg | map(select(has("error") | not))) as $ok
+    # Two roots that claim one name: neither is used, since ccm-ext cannot
+    # tell which one the user installed on purpose.
+    ([$reg[] | select(has("error") | not) | .name] | group_by(.) | map(select(length > 1) | .[0])) as $dup
+    | ($reg | map(if (has("error") | not) and (.name as $n | $dup | index($n))
+                  then {root, name, error: "another registered root also claims this name"} else . end)) as $reg
+    | ($reg | map(select(has("error") | not))) as $ok
     | {required: $req,
        active: [$req[] as $n | $ok[] | select(.name == $n)] | unique_by(.name) | sort_by(.name as $n | $req | index($n)),
        inactive: [$ok[] | select(.name as $n | $req | index($n) | not) | .name] | unique,
@@ -120,6 +130,10 @@ case $cmd in
     results=()
     while IFS=$'\t' read -r name handlers root; do
       [ -n "$name" ] || continue
+      if [ ! -f "$handlers" ] || [ ! -x "$handlers" ]; then
+        results+=("$(jq -nc --arg n "$name" '{extension: $n, status: "error", output: null, detail: "the handlers file is missing or not executable"}')")
+        continue
+      fi
       set +e
       out=$(CCM_ROOT=$CCM_ROOT CCM_EXT_ROOT=$root "$handlers" "$point" "$@" <"$input" 2>"$input.err")
       rc=$?
