@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SubagentStop hook: the forked /auto-ticket orchestrator may not end its turn
-# after doing the work itself instead of running the step agents (RV-80).
+# after doing the work itself instead of running the step agents, since that
+# skips the per-step checks and handshakes.
 #
 # auto-ticket runs as a forked skill, so it stops as a `general-purpose`
 # subagent whose transcript opens with the skill text. The skill never edits

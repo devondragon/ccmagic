@@ -19,7 +19,7 @@ jobs:
         with:
           node-version: 22
       - name: openspec CLI
-        # The spec-baseline fixture test validates its spec with it (RV-84).
+        # The spec-baseline fixture test validates its spec with it.
         run: npm install -g @fission-ai/openspec@1.14.1 && openspec --version
       - name: shellcheck
         run: shellcheck -x bin/ccm-* hooks/*.sh tests/run.sh tests/relay-smoke.sh tests/stubs/gh evals/run.sh

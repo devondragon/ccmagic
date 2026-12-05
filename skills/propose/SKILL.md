@@ -1,22 +1,24 @@
 ---
 name: propose
 user-invocable: true
-allowed-tools: Read(*), Glob(*), Grep(*), Agent(Explore), Task(Explore), AskUserQuestion(*), Write(openspec/changes/**), Edit(openspec/changes/**), Bash(openspec:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-version *), Bash(ccm-openspec-version *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-propose-check *), Bash(ccm-propose-check *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-context *), Bash(ccm-context *), Bash(git status:*, git diff:*, git log:*, git show:*, git rev-parse:*, git ls-files:*, git ls-tree:*, git fetch:*, git switch:*, git checkout -b:*, git add openspec/changes/:*, git commit:*, git push -u origin:*), Bash(gh repo view:*, gh pr create:*, gh pr list:*, gh issue create:*), Bash(reeve openspec render:*)
-description: Turn an idea, a ticket, or a document such as a BRD into reviewed OpenSpec changes (one PR per change) on a repository with OpenSpec, or into Linear tickets that pass intake grading on one without. Interactive, with a stop after the split and before anything is opened or created. Use when work needs to be broken into shippable increments before anyone builds it.
+allowed-tools: Read(*), Glob(*), Grep(*), Agent(Explore), Task(Explore), AskUserQuestion(*), Write(openspec/changes/**), Edit(openspec/changes/**), Bash(openspec:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-version *), Bash(ccm-openspec-version *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-check *), Bash(ccm-openspec-check *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-context *), Bash(ccm-context *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-ext *), Bash(ccm-ext *), Bash(git status:*, git diff:*, git log:*, git show:*, git rev-parse:*, git ls-files:*, git ls-tree:*, git fetch:*, git switch:*, git checkout -b:*, git add openspec/changes/:*, git commit:*, git push -u origin:*), Bash(gh repo view:*, gh pr create:*, gh pr list:*, gh issue create:*)
+description: Turn an idea, a ticket, or a document such as a BRD into reviewed OpenSpec changes (one PR per change) on a repository with OpenSpec, or into Linear tickets a coding agent can build in one session on one without. Interactive, with a stop after the split and before anything is opened or created. Use when work needs to be broken into shippable increments before anyone builds it.
 argument-hint: "<a sentence | TICKET-ID | path/to/document>"
 ---
 
 # Propose
 
-Turn `<input>` into work that Reeve (or a person) can build one increment at a time: OpenSpec changes on a repository that has OpenSpec, Linear tickets on one that does not. The split is the product of this skill. Each change or ticket must ship on its own, and each section of a change is one pull request.
+Turn `<input>` into work that a coding agent (or a person) can build one increment at a time: OpenSpec changes on a repository that has OpenSpec, Linear tickets on one that does not. The split is the product of this skill. Each change or ticket must ship on its own, and each section of a change is one pull request.
 
 The rules for a change folder are in `${CLAUDE_SKILL_DIR}/change-format.md`; the rules for a ticket are in `${CLAUDE_SKILL_DIR}/ticket-format.md`. Read the one for the mode before Step 4.
+
+An extension can add rules to this skill at each line marked **Extension point** (`docs/extensions.md`). With no active extension, every such line is a no-op.
 
 This skill is standalone and interactive. No ticket workflow (`auto-ticket`, `work-ticket`, `finish-ticket`, or any `auto-*` agent) runs it. The steps are numbered so another caller can follow them; an unattended caller would replace each question and stop with its own decision rule, and that caller does not exist yet.
 
 ## What this skill may write
 
-OpenSpec mode: only `openspec/changes/<name>/**` for the changes this run creates, plus a branch, a commit, a push, and a pull request per change. Never `openspec/specs/**`, an existing change, code, tests, CI, or configuration. The `Write` and `Edit` grants above are restricted to `openspec/changes/**`, and `ccm-propose-check` fails on any other changed or untracked path before the commit. Never merge a pull request, and never push with `--force`.
+OpenSpec mode: only `openspec/changes/<name>/**` for the changes this run creates, plus a branch, a commit, a push, and a pull request per change. Never `openspec/specs/**`, an existing change, code, tests, CI, or configuration. The `Write` and `Edit` grants above are restricted to `openspec/changes/**`, and `ccm-openspec-check` fails on any other changed or untracked path before the commit. Never merge a pull request, and never push with `--force`.
 
 Ticket mode: only new tickets in the tracker, created after Stop 2. It edits no file and no existing ticket.
 
@@ -52,7 +54,6 @@ OpenSpec mode also needs:
 
 1. `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-version"`: on `ok` continue; on `newer` continue with the one-line warning `OpenSpec {version} is newer than {tested}; the format rules here were checked against {tested}.`; on `too-old`, `unsupported`, or `missing`, stop and name the install command `npm i -g @fission-ai/openspec@{tested}`.
 2. A clean working tree (`git status --porcelain` empty), and the current branch is `base_branch` (switch to it when the tree is clean; otherwise stop and ask the user to commit or stash).
-3. `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-propose-check" --probe-reeve`, kept for Step 5: `cli`, `repo`, `grade`, and `missing`. It never prints a key's value.
 
 Ticket mode also needs the tracker, resolved as `/ccmagic:work-ticket` Step 0b does. Linear is the supported tracker. GitHub Issues (`gh issue create`) and JIRA (the Atlassian MCP) work on a best-effort basis: say so at Stop 2.
 
@@ -87,7 +88,7 @@ Follow `change-format.md` or `ticket-format.md` for names, task wording, and siz
 - for a document input, the coverage table: each `R<n>` and the change and section (or ticket) that covers it, or `not covered` with the reason;
 - what is out of scope, and each overlap with an active change or open ticket.
 
-Use `AskUserQuestion` to ask whether to accept the split, change it (merge, split, rename, reorder, drop), or stop. Apply changes and show the revised split; do not write until the user accepts one. The split is where a mistake is expensive: once Reeve plans a change, its sections are append-only.
+Use `AskUserQuestion` to ask whether to accept the split, change it (merge, split, rename, reorder, drop), or stop. Apply changes and show the revised split; do not write until the user accepts one. The split is where a mistake is expensive: once a merged change is planned into tickets, its sections are append-only.
 
 ## Step 5: OpenSpec mode, write and check
 
@@ -98,18 +99,12 @@ For each accepted change, in order:
 
    ```bash
    openspec validate <name> --strict --no-interactive
-   "${CLAUDE_PLUGIN_ROOT}/bin/ccm-propose-check" <every change name in this run>
+   "${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-check" <every change name in this run>
    ```
 
-   `ccm-propose-check` prints JSON: exit 0 clean, 1 with `findings` (each a `rule`, `file`, `line`, `message`), 3 when it cannot read the repository, 4 on a usage error. An `outside-change` finding means something outside the new folders changed; stop and tell the user, since this skill never writes there.
-3. Reeve's render, when the probe found a `cli`:
-
-   ```bash
-   reeve openspec render --dir . --change <name> --as <repo>
-   ```
-
-   with `{cli}` in place of `reeve` when the probe's `cli` is a `REEVE_CLI` command (the user approves that call), and `--grade` added when the probe's `grade` is true. It exits 0 when every graded section ticket and the archive ticket passed, 1 on a parse rejection (`rejected (<rule>) in <file>:<line>: <reason>`), 2 when a graded ticket failed or came back unparseable; read each grade's notes. When the probe found no `cli`, skip this step and keep a note for Stop 2: the render was not run, and how to run it (put `reeve` on PATH, or set `REEVE_CLI` to a command such as `npx tsx /path/to/reeve/src/cli.ts`). When it found a `cli` but `grade` is false, run without `--grade` and note the `missing` names (Reeve's config by `REEVE_CONFIG`, `LINEAR_API_KEY`, `ANTHROPIC_API_KEY`). ccmagic never requires Reeve.
-4. Fix and repeat until the validator, the checker, and the render (when run) all pass. Fix the cause: a vague task gets a file, a function, and an observable result; a failing `context` grade gets the paths; a name collision gets a new name. Never silence a check: no filler text, no requirement dropped to pass, no box ticked. After three rounds on the same failure, stop and bring it to Stop 2 as an open problem.
+   `ccm-openspec-check` prints JSON: exit 0 clean, 1 with `findings` (each a `rule`, `file`, `line`, `message`), 3 when it cannot read the repository, 4 on a usage error. An `outside-change` finding means something outside the new folders changed; stop and tell the user, since this skill never writes there.
+3. **Extension point `propose.check`.** Read this section of each active extension's `propose` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
+4. Fix and repeat until the validator, the checker, and any check item 3 added all pass. Fix the cause: a vague task gets a file, a function, and an observable result; a task without context gets the paths; a name collision gets a new name. Never silence a check: no filler text, no requirement dropped to pass, no box ticked. After three rounds on the same failure, stop and bring it to Stop 2 as an open problem.
 
 ## Step 6: Ticket mode, draft
 
@@ -119,18 +114,20 @@ Draft each ticket as `ticket-format.md` says: a title, the problem, the change, 
 
 **Stop 2.** Present:
 
-- OpenSpec mode: per change, the file list, the section titles with their task counts, the validator and checker results, and the render result per ticket (each grade's five scores when graded, or the note saying why the render or the grading was skipped).
+- OpenSpec mode: per change, the file list, the section titles with their task counts, and the validator and checker results.
 - Ticket mode: every ticket in full (title and description), its blocking relations, and the team, project, and state (`Backlog`) it will be created in.
 - For a document input, the final coverage table and the uncovered list.
+
+**Extension point `propose.after-write`.** Read this section of each active extension's `propose` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
 
 Use `AskUserQuestion` to ask whether to proceed, change something first, or stop. Do nothing below without a yes.
 
 **OpenSpec mode, on yes,** for each change in order, each command as its own Bash call:
 
 1. Branch from `base_branch`: named by the repository's documented branch convention when it has one (`CLAUDE.md`, `CONTRIBUTING*`, `context/branching.md`), else `docs/propose-<name>`. `git checkout -b <branch> <base_branch>`.
-2. `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-propose-check" <this change> <each change not yet opened>` once more; it must be clean. Leave out the changes already opened: their folders were committed on their own branches and are not in this one, so naming them reports `no-change-folder`, and the folders still untracked must be named or they report `outside-change`.
+2. `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-check" <this change> <each change not yet opened>` once more; it must be clean. Leave out the changes already opened: their folders were committed on their own branches and are not in this one, so naming them reports `no-change-folder`, and the folders still untracked must be named or they report `outside-change`.
 3. `git add openspec/changes/<name>/`, then one commit, `docs(openspec): propose <name>` (the repository's commit convention if it differs). No attribution lines.
-4. `git push -u origin <branch>`, then `gh pr create --base <base_branch> --head <branch> --title "docs(openspec): propose <name>" --body "<body>"`. The body: the change's Why, the sections with their tasks, the capabilities added or modified, the checker and validator results, the render and grade results or the note that they were skipped, and for a document input the coverage table. A section is planned into a Reeve ticket once this PR merges, so say that its sections are append-only after the merge.
+4. `git push -u origin <branch>`, then `gh pr create --base <base_branch> --head <branch> --title "docs(openspec): propose <name>" --body "<body>"`. The body: the change's Why, the sections with their tasks, the capabilities added or modified, the checker and validator results, and for a document input the coverage table.
 5. `git switch <base_branch>` before the next change; the next change's folder is still untracked and moves with you.
 
 **Never merge.** Each PR waits for review.
@@ -153,8 +150,7 @@ One message:
 | Empty input, a missing path, or a ticket that cannot be fetched | Stop at Step 0 with the reason |
 | `ccm-openspec-version` reports `too-old`, `unsupported`, or `missing` | Stop at Step 1; name the install command |
 | Dirty working tree (OpenSpec mode) | Stop at Step 1; ask the user to commit or stash |
-| `ccm-propose-check` reports `outside-change` | Stop; this skill writes only under the new change folders |
+| `ccm-openspec-check` reports `outside-change` | Stop; this skill writes only under the new change folders |
 | A check still fails after three fix rounds | Report it at Stop 2; the user decides whether to stop or open the PR as a draft for discussion |
-| The Reeve CLI or its config is missing | Skip the render or the grading with a note; never stop for it |
 | A ticket create fails partway | Stop; list what was created; search before any retry |
 | User declines at a stop | Leave written change folders uncommitted in the working tree and say so; create no ticket |

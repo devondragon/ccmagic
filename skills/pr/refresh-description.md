@@ -1,6 +1,6 @@
 # Keep the PR description true after a later push (3.32.0)
 
-`/ccmagic:pr` writes the description when the PR opens, from the commits on the branch then. A later push can make a line of it false or add a change it does not mention, and nothing rewrites it. On reeve-dashboard PR #165 the description still said the `stepper-review.test.tsx` failures "are left for a follow-up" after commit 703e37e fixed them in that PR.
+`/ccmagic:pr` writes the description when the PR opens, from the commits on the branch then. A later push can make a line of it false or add a change it does not mention, and nothing rewrites it. On one dashboard PR the description still said the `stepper-review.test.tsx` failures "are left for a follow-up" after commit 703e37e fixed them in that PR.
 
 **Who runs it.** `/ccmagic:auto-ticket` runs it after the last push of its feedback loop (its Step 4g) and before a park's note (contract §4 step 5). `/ccmagic:pr` runs it in place of creating a PR when the branch already has an open one. Never on a fix pass: a fix pass runs no `gh pr` command. A park before auto-ticket's Step 2 takes `{PR_NUMBER}` from the `pr` field of Step 0's `ccm-context` output, and has no check to run when that is null.
 

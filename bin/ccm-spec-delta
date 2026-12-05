@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ccm-spec-delta: a plain ticket's OpenSpec delta, archived in the same PR as
-# the code (RV-100). Names the change, checks it before and after
+# the code, so the specs never lag the behavior they describe. Names the change, checks it before and after
 # `openspec archive`, and reopens it for a fix pass. Prints JSON.
 #
 # Usage: ccm-spec-delta applies BASE
@@ -9,26 +9,24 @@
 #        ccm-spec-delta check [--worktree] NAME BASE
 #        ccm-spec-delta scope [--worktree] TICKET BASE
 #        ccm-spec-delta reopen BASE
-#        ccm-spec-delta approval BASE  (the ticket description on stdin)
 #        ccm-spec-delta record HEAD BASE
 #
-# TICKET is a tracker key (BMC-430; a key whose letters Reeve's change-name rule
-# refuses, such as one with an underscore, fails change-name in name mode) or a GitHub issue number (42 or #42);
+# TICKET is a tracker key (BMC-430; a key that is not kebab-case once
+# lowercased, such as one with an underscore, fails change-name in name mode)
+# or a GitHub issue number (42 or #42);
 # BASE the PR's base branch (a ref such as origin/main). The merge base is the
 # merge base of BASE and HEAD: the specs the branch started from, which the
-# archive was applied to, and the point Reeve's gate lists the PR's files from.
+# archive was applied to, and the point the PR's files are listed from.
 #
 # applies: whether the plain-ticket rule applies here: BASE's tip has at least
 #   one openspec/specs/<cap>/spec.md. Output: {pass, mode, applies, capabilities}
 #   (pass is always true; exit 0 either way).
 #
 # name: the change name, `<ticket>-<slug>` (bmc-430-fix-expiry; a GitHub issue
-#   gives issue-42-...), at most 40 characters cut at a word boundary. A title
-#   word that would put as-delegation, label-based-prompt, as-refine, linear,
-#   or profiles into the name is dropped (Reeve's change-name rule). When the
-#   name is "archive", an active change at BASE, or the name of an archive
+#   gives issue-42-...), at most 40 characters cut at a word boundary. When
+#   the name is "archive", an active change at BASE, or the name of an archive
 #   folder (at BASE or in the working tree), -2, -3, ... is appended.
-#   Fails change-name when the ticket key alone breaks that rule.
+#   Fails change-name when the ticket key is not kebab-case.
 #   Output: {pass, mode, name}
 #
 # collision: requirement names the delta shares with an active change at BASE
@@ -48,9 +46,9 @@
 #   --worktree, else from HEAD.
 #   Output: {pass, mode, change, findings: [{rule, file, line, message}]}
 #
-# scope: the branch's OpenSpec files after the archive, by the file rules of
-#   Reeve's gate, in its order: delta-active, delta-outside, delta-folders,
-#   delta-name (without the gate's ledger part), delta-content, delta-specs,
+# scope: the branch's OpenSpec files after the archive, by these file rules,
+#   in order: delta-active, delta-outside, delta-folders, delta-name,
+#   delta-content, delta-specs,
 #   delta-collision (against the active changes at BASE's tip); then
 #   delta-not-applied, which replays `openspec archive` on the merge base's
 #   OpenSpec tree in a scratch directory and compares each capability's
@@ -62,26 +60,13 @@
 #   Output: {pass, mode, delta, spec_delta, folder, capabilities, rule, detail,
 #            file, base, merge_base}
 #
-# approval: whether the ticket is the archive ticket of a Reeve requirements
-#   approval (RV-136), which Reeve's gate judges by the archive rules instead
-#   of the plain-delta rules. Reads the ticket description on stdin. It is,
-#   when one or more lines of the description are exactly
-#     Run `openspec archive <change> --yes` at the repository root.
-#   (after optional indentation and a "*", "-", or "+" list marker, with
-#   trailing spaces and a carriage return ignored), every such line names the
-#   same <change>, <change> is kebab-case, and openspec/changes/<change>/ is
-#   an active change at BASE's tip. A description that only mentions
-#   openspec archive in other words is not.
-#   Output: {pass, mode, approval, change, detail} (pass is always true; exit
-#   0 either way; change is null unless approval is true).
-#
 # record: the spec_delta a version 2 run record carries for the PR whose head
 #   is HEAD (a commit: the run record's head_sha), read from the files the PR
 #   changes from the merge base of BASE and HEAD, whichever run made them.
 #   touches_openspec is whether any changed path is under openspec/. When
 #   exactly one folder under openspec/changes/archive/ is touched and every
-#   path in it is added, spec_delta is that folder (a plain delta's archive or
-#   a requirements approval's archive); otherwise it is null and detail says
+#   path in it is added, spec_delta is that folder (a plain delta's archive,
+#   or any other change archive the PR adds); otherwise it is null and detail says
 #   why. It checks no other rule; scope does that.
 #   Output: {pass, mode, touches_openspec, spec_delta, detail, head, base,
 #            merge_base} (pass is always true; exit 0 either way).
@@ -109,8 +94,8 @@ usage() { echo "ccm-spec-delta: $1" >&2; exit 4; }
 mode=${1:-}
 case $mode in
   -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
-  applies|name|collision|check|scope|reopen|approval|record) shift ;;
-  "") usage "name a mode: applies, name, collision, check, scope, reopen, approval, or record" ;;
+  applies|name|collision|check|scope|reopen|record) shift ;;
+  "") usage "name a mode: applies, name, collision, check, scope, reopen, or record" ;;
   *) usage "unknown mode $mode" ;;
 esac
 
@@ -134,7 +119,7 @@ case $mode in
   collision|check) need 2 "NAME and BASE" ;;
   scope) need 2 "TICKET and BASE" ;;
   record) need 2 "HEAD and BASE" ;;
-  applies|reopen|approval) need 1 "BASE" ;;
+  applies|reopen) need 1 "BASE" ;;
 esac
 
 # ticket_key TICKET: the lowercased key a change name starts with.
@@ -213,28 +198,6 @@ if [ "$mode" = applies ]; then
   exit 0
 fi
 
-# ---- approval -------------------------------------------------------------------
-
-if [ "$mode" = approval ]; then
-  # The step line Reeve's archiveTicket writes (src/requirements/approve.ts).
-  # shellcheck disable=SC2016 # literal backticks
-  LC_ALL=C sed -n 's/\r$//; s/^[[:space:]]*\([*+-][[:space:]][[:space:]]*\)\{0,1\}Run `openspec archive \([^`[:space:]][^`[:space:]]*\) --yes` at the repository root\.[[:space:]]*$/\2/p' >"$scratch/named" ||
-    unreadable "cannot read the description on stdin"
-  not() { jq -n --arg d "$1" '{pass: true, mode: "approval", approval: false, change: null, detail: $d}'; exit 0; }
-  LC_ALL=C sort -u "$scratch/named" >"$scratch/changes"
-  n=$(grep -c . "$scratch/changes" || true)
-  [ "$n" -gt 0 ] || not "the description has no line \"Run \`openspec archive <change> --yes\` at the repository root.\""
-  [ "$n" -eq 1 ] || not "the description's archive step lines name $n changes ($(tr '\n' ' ' <"$scratch/changes" | sed 's/ $//'))"
-  change=$(<"$scratch/changes")
-  if ! [[ $change =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || [ "$change" = archive ]; then
-    not "the archive step names $(printf %q "$change"), which is not a kebab-case change name"
-  fi
-  [ "$(git cat-file -t "$base_sha:openspec/changes/$change" 2>/dev/null)" = tree ] ||
-    not "the archive step names $change, and openspec/changes/$change is not an active change at $base"
-  jq -n --arg c "$change" '{pass: true, mode: "approval", approval: true, change: $c, detail: null}'
-  exit 0
-fi
-
 # ---- name -----------------------------------------------------------------------
 
 if [ "$mode" = name ]; then
@@ -250,7 +213,6 @@ if [ "$mode" = name ]; then
     local n=$key w
     for w in ${words[@]+"${words[@]}"}; do
       [ $((${#n} + 1 + ${#w})) -le "$1" ] || break
-      [ -z "$(ccm_change_name_problem "$n-$w")" ] || continue
       n=$n-$w
     done
     printf '%s' "$n"
@@ -342,7 +304,7 @@ if [ "$mode" = check ]; then
       specs/*/spec.md)
         cap=${rel#specs/}; cap=${cap%/spec.md}
         if [[ $cap == */* ]]; then
-          finding capability-name "$dir/$rel" 0 "a capability path below specs/ has more than one segment; Reeve plans only specs/<capability>/spec.md"
+          finding capability-name "$dir/$rel" 0 "a capability path below specs/ has more than one segment; a delta holds only specs/<capability>/spec.md"
           continue
         fi
         nspec=$((nspec + 1))
