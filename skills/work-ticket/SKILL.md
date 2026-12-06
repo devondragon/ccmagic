@@ -28,7 +28,7 @@ Run:
 "${CLAUDE_PLUGIN_ROOT}/bin/ccm-context" {TICKET-ID}
 ```
 
-It prints JSON with the resolved `config` (project `.claude/ccmagic.local.md` over user `~/.claude/ccmagic.local.md` over built-in defaults), the `ticket_id` from the argument (a leading `#` is stripped), its `ticket_kind` (`integer` or `key`), a `tracker_hint`, `gh_available`, the current `branch`, and `base_branch`. Use those values; do not re-read the config files or re-derive them yourself. Relevant `config` keys:
+It prints JSON with the resolved `config` (project `.claude/ccmagic.local.md` over user `~/.claude/ccmagic.local.md` over built-in defaults), the `ticket_id` from the argument (a leading `#` is stripped), its `ticket_kind` (`integer` or `key`), a `tracker_hint`, `gh_available`, the current `branch`, and `base_branch`. Use those values; do not re-read the config files or re-derive them yourself. If its `extensions.missing` is not empty, stop and name each one: the repository's config requires that extension and it is not installed (`docs/extensions.md`). Relevant `config` keys:
 
 - `tracker` (`linear` | `github` | `jira` | `auto`, default `auto`)
 - `ticket_url_base` (for display links)

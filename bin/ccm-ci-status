@@ -138,9 +138,22 @@ result() {
 # The `ci` block of .reeve/policy.yml on the base branch, read once per call:
 # {required, ignore}, {none: why} when there is no policy, or {error: why}.
 policy_ci() {
-  local f="$cache/policy" text
+  local f="$cache/policy" text ext
   if [ ! -f "$f" ]; then
-    if [ -z "$slug" ]; then
+    # An active extension that implements the ci-policy point sets the policy
+    # (docs/extensions.md). Several merge: their lists are joined, and an
+    # error from any of them is the result.
+    ext=$("$(dirname "${BASH_SOURCE[0]}")/ccm-ext" run ci-policy "$slug" "$base" 2>/dev/null </dev/null) || true
+    ext=$(jq -c '[.results[]? | select(.status == "ok" or .status == "error")]
+      | if length == 0 then empty
+        elif any(.[]; .status == "error") then {error: ([.[] | select(.status == "error") | .extension + ": " + .detail] | join("; "))}
+        elif any(.[]; .output | has("error")) then {error: ([.[] | .output.error // empty] | join("; "))}
+        elif any(.[]; .output | has("required") or has("ignore")) then
+          {required: [.[] | .output.required // [] | .[]], ignore: [.[] | .output.ignore // [] | .[]]}
+        else {none: ([.[] | .output.none // empty] | join("; "))} end' <<<"${ext:-null}" 2>/dev/null) || ext=""
+    if [ -n "$ext" ]; then
+      echo "$ext" >"$f"
+    elif [ -z "$slug" ]; then
       echo '{"none":"repository unknown"}' >"$f"
     elif text=$(gh api "repos/$slug/contents/.reeve/policy.yml?ref=$base" -H "Accept: application/vnd.github.raw" 2>"$cache/policy.err"); then
       ccm_policy_ci_json <<<"$text" >"$f"

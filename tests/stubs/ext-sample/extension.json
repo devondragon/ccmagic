@@ -1,0 +1,8 @@
+{
+  "name": "sample",
+  "api": 1,
+  "handlers": "bin/sample-ext",
+  "addenda": { "work-ticket": "addenda/work-ticket.md" },
+  "handshake_keys": ["sample_key"],
+  "record_keys": ["sample"]
+}
