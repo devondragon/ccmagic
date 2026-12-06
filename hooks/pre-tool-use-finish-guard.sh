@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Agent, Task): the /auto-ticket orchestrator may not start
-# the finish step of a run whose step history does not allow it (RV-86).
+# the finish step of a run whose step history does not allow it.
 #
-# In Reeve's RS-175 run the validate step returned needs-human with a
+# In one autonomous run (RS-175) the validate step returned needs-human with a
 # `failed:` reason, and the orchestrator judged the failure environmental and
 # went straight to finish-ticket, which handed the PR off. Step 4b of the
 # skill sends a `failed:` validate to fix passes and parks after them; a run

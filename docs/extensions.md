@@ -60,11 +60,9 @@ A handler prints one JSON value on stdout and exits 0. It exits 2 for a point it
 
 | Point | Called by | Arguments and stdin | Output |
 |---|---|---|---|
-| `classify` | auto-ticket Step 0, the ticket lookup in work-ticket and review-ticket | stdin: the ticket description | `{"grounding": {...}}`: sections to add to the grounding block, which the extension's addenda then read. `{}` when the ticket is not one the extension handles |
+| `classify` | auto-ticket Step 0 | stdin: the ticket description | `{"grounding": {...}}`: sections to add to the grounding block, which the extension's addenda then read. `{}` when the ticket is not one the extension handles |
 | `check` | the anchors below that say so | `STAGE` and arguments the anchor names; stdin as the anchor says | `{"pass": true}` or `{"pass": false, "rule": "...", "detail": "..."}` |
 | `ci-policy` | `ccm-ci-status` | `OWNER/REPO BASE-BRANCH` | `{"required": [...], "ignore": [...]}`, `{"none": "why"}`, or `{"error": "why"}`. An entry is `{"name": "...", "app": "..."}` for a check run or `{"context": "...", "creator": "..."}` for a commit status, `app` and `creator` optional. An ignored check that fails does not decide the CI status |
-| `record` | auto-ticket Step 6 and route-and-stop | stdin: the run's state as JSON (grounding, step handshakes, PR head and base) | an object whose keys are appended inside the run record's `ccmagic` object, after every key ccmagic writes |
-| `followups` | auto-ticket Step 6 | stdin: the grounding block as JSON | `{"sources": [...]}`: more tickets or PRs to collect follow-ups from |
 
 When several extensions implement `ci-policy`, their lists are joined, and an error from any of them is the result.
 
@@ -78,7 +76,7 @@ Rules that need judgment are prose. An extension writes them in an addendum, one
 When the grounding block has an `example:` section, ...
 ```
 
-Each ccmagic skill marks its anchors with a line naming the anchor. At an anchor the agent reads that section of each active extension's addendum for the skill (the paths are in `ccm-context`'s `extensions.active[].addenda`, and in the grounding block) and follows it. A section may add steps, add a stop, or tighten a rule. It may not loosen a rule the skill states. An addendum with no section for an anchor adds nothing there.
+Each ccmagic skill marks its anchors with a line naming the anchor. At an anchor the agent reads that section of each active extension's addendum for the skill (the paths are in `ccm-context`'s `extensions.active[].addenda`, and in the grounding block) and follows it. A section may add steps, add a stop, or tighten a rule. For a kind of ticket the extension's own `classify` output marks in the grounding block, a section may also replace the skill's steps at that point with a procedure of its own (a ticket that only archives a change, for example). It may never loosen a rule the skill states for every ticket: the merge gate, the review, validation, the never-loosen-a-test rule, and the handshake. An addendum with no section for an anchor adds nothing there.
 
 | Skill | Anchors |
 |---|---|
@@ -95,7 +93,7 @@ A rule with one right answer belongs in a `check` handler, which the anchor's se
 
 A step agent's handshake may carry the keys in an active extension's `handshake_keys`, after `follow_ups:`, as `key: value` lines. The SubagentStop hook and `ccm-post-review` accept them only while that extension is active.
 
-The run record's `ccmagic` object gets the keys the `record` handlers return. ccmagic writes its own keys first and never lets a handler replace one of them.
+The run record's `ccmagic` object gets the keys an extension's `auto.record` addendum section adds, after every key ccmagic writes. An extension never replaces one of ccmagic's keys.
 
 ## What ccm-ext trusts
 

@@ -93,7 +93,7 @@ Replace each with a call to `ccm-context` (or `ccm-context TICKET-ID` when the s
 One or two PRs.
 
 - **`bin/ccm-review-route`** (review). Inputs: a diff range or PR number. It applies Step 0.5 of `skills/review/SKILL.md` exactly: at most 2 files, at most 50 changed lines, no risk-path match, no new `class`/`interface`/`type`/`struct`/`enum`/`trait`, and no error-flow change; otherwise DEEP. Output `{route: QUICK|DEEP, reason, files, lines, risk_matches[]}`. The skill prints the routing line from it. `--quick`/`--deep`/`full` overrides stay in the skill. Also move the `context/review-stats.json` read and update into it (`--record specialist=findings,...`). Add eval cases to `evals/` asserting the routing line matches the script for cases 01 to 05.
-- **`bin/ccm-post-review`** (review-ticket). Reads the report on stdin and posts it with `gh pr comment` only if the first line is `# Ticket-Grounded Review: {TICKET-ID}` and the body ends with a fenced block whose `status:` is `clean`, `fixable-findings` or `needs-human`, followed by `reason:` and `follow_ups:`. Otherwise it exits 1 with what is wrong. Reeve parses this format, and #40 and #41 fixed drift in it. Reuse the validation logic from `hooks/subagent-stop-handshake.sh`; consider moving it into a shared `hooks/lib-handshake.sh`.
+- **`bin/ccm-post-review`** (review-ticket). Reads the report on stdin and posts it with `gh pr comment` only if the first line is `# Ticket-Grounded Review: {TICKET-ID}` and the body ends with a fenced block whose `status:` is `clean`, `fixable-findings` or `needs-human`, followed by `reason:` and `follow_ups:`. Otherwise it exits 1 with what is wrong. The external merge gate parses this format, and #40 and #41 fixed drift in it. Reuse the validation logic from `hooks/subagent-stop-handshake.sh`; consider moving it into a shared `hooks/lib-handshake.sh`.
 - **`bin/ccm-doctor`**. Move the bash from `skills/doctor/SKILL.md` sections 1, 2, 4, 5, 6 and 7 into one script that emits JSON lines `{level: OK|WARN|INFO|FAIL, area, message, fix}`. The skill adds the MCP check (the model can see its tools) and renders the report. Include `ccm-validate --list` output under a "Validation" area.
 - **`bin/ccm-external-review`** (codex-review, review Step 3.5). Runs Codex and Gemini passes in parallel under `timeout --kill-after=30 300`, writes each output and exit status to a run-scoped directory, and prints `{passes: [{tool, dimension, status: findings|empty|timed-out|auth-failed|unavailable|failed, exit_code, output_file}]}`. The status classification already exists in prose in `skills/review/codex-pass.md` and `skills/codex-review/SKILL.md`. Claude triage stays in the skills.
 
@@ -104,7 +104,7 @@ Do not start until steps 1 to 5 have had field runs of `/ccmagic:auto-ticket` on
 Open questions to settle in a design doc first:
 
 - Whether Workflows run under Cyrus's headless invocation and prompt-relay transport.
-- How the run summary and run record (the JSON Reeve reads) are produced.
+- How the run summary and run record (the JSON the external merge gate reads) are produced.
 - Whether the skill version stays as a fallback.
 
 An external driver using `claude -p --output-format json --json-schema` is the alternative if Workflows don't run headless.

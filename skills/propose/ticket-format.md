@@ -1,10 +1,10 @@
 # Ticket format
 
-How `/ccmagic:propose` writes a ticket on a repository without OpenSpec, so that it passes Reeve's intake grader and a coding agent can build it in one session and one PR.
+How `/ccmagic:propose` writes a ticket on a repository without OpenSpec, so that a coding agent can build it in one session and one PR.
 
-The grader scores each ticket 1 to 5 on five dimensions and passes it only with 4 or more on every one:
+Hold each ticket to five dimensions:
 
-| Dimension | The question | What earns a 4 or 5 |
+| Dimension | The question | What a ticket needs |
 |---|---|---|
 | clarity | Can a reader state the goal in one sentence without guessing? | The title states the outcome; the first line of the description says the problem and the change |
 | scope | Is the change bounded to one repository and one coherent slice of work? | One repository, one PR, and a written out-of-scope list |
@@ -50,5 +50,5 @@ Title: an imperative outcome under 80 characters, such as "Reset a counter to ze
 - One ticket per section of the split: one PR's worth of work, built in one session. A ticket that needs two PRs is two tickets with a blocking relation.
 - Blocking relations follow dependency order; a ticket never depends on a later one.
 - A question for the owner is asked in Step 3, never written into a ticket.
-- Never mention an agent or a user with `@`, and never paste a profile URL: Reeve comments as its owner, and a mention can start a session with write access.
+- Never mention an agent or a user with `@`, and never paste a profile URL: a ticket generator or agent may comment as its owner, and a mention can start a session with write access.
 - US English. No em dash or en dash. No secret, credential, personal email address, phone number, or account identifier from the document or the code: name the role or the config key.

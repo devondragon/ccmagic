@@ -1,8 +1,8 @@
 # Change format
 
-How `/ccmagic:propose` writes an OpenSpec change so that `openspec validate --strict` passes, Reeve's planner accepts it, and each section ticket passes intake. `ccm-propose-check` checks the parts that need no model; this file is the rest.
+How `/ccmagic:propose` writes an OpenSpec change so that `openspec validate --strict` passes and each section is a pull request a coding agent can build in one session. `ccm-openspec-check` checks the parts that need no model; this file is the rest. An active extension's `propose` addendum can add limits of its own (`docs/extensions.md`).
 
-Reeve plans a merged change into a parent ticket, one ticket per `## N.` section of `tasks.md`, and an archive ticket. Each section ticket is built by a coding agent in one session and merged as one PR. Its body is rendered from the change: the proposal's Why, the requirements, the section's tasks, and every earlier section's tasks. Once planned, sections are append-only.
+Each `## N.` section of `tasks.md` is built by a coding agent in one session and merged as one PR. Once a merged change is planned into tickets, its sections are append-only.
 
 ## The folder
 
@@ -14,12 +14,11 @@ openspec/changes/<name>/
   specs/<capability>/spec.md     one per capability added or modified
 ```
 
-No `design.md` unless the owner asked for one. No other file. (`/ccmagic:spec-polish` later adds `.reeve.yml`, its record of the review loop, which strict validation ignores.)
+No `design.md` unless the owner asked for one. No other file. (An extension's `/ccmagic:spec-polish` addendum may later add a record of the review loop, a file strict validation ignores.)
 
 ## The name
 
 - Lower-case kebab-case, a verb first, naming the outcome: `add-csv-export`, `trim-client-ip-in-range-match`. Keep it under 40 characters.
-- Never `as-delegation`, `label-based-prompt`, `as-refine`, `linear`, or `profiles` anywhere in it, in any case (Reeve's `change-name` rule: the name is rendered raw into tickets, where these could start or steer a Cyrus session). Say "tracker" instead of "linear".
 - Not `archive`, not the name of an active change, and not a name an archive folder already holds (`YYYY-MM-DD-<name>`).
 
 ## .openspec.yaml
@@ -29,7 +28,7 @@ schema: spec-driven
 created: YYYY-MM-DD
 ```
 
-The keys the tested openspec release (`ccm-openspec-version`) knows are `schema`, `created`, `goal`, `affected_areas`, `initiative`, `skip_specs`, and `retire_capabilities`; strict validation rejects any other. Reeve reads only `skip_specs: true` (a change with no behavior change and no delta specs: a refactor, tooling, docs) and `retire_capabilities: true` (a change that deletes a capability's spec). Set either only when it applies.
+The keys the tested openspec release (`ccm-openspec-version`) knows are `schema`, `created`, `goal`, `affected_areas`, `initiative`, `skip_specs`, and `retire_capabilities`; strict validation rejects any other. Set `skip_specs: true` only for a change with no behavior change and no delta specs (a refactor, tooling, docs), and `retire_capabilities: true` only for a change that deletes a capability's spec.
 
 ## proposal.md
 
@@ -38,7 +37,7 @@ The keys the tested openspec release (`ccm-openspec-version`) knows are `schema`
 
 ## Why
 
-<1 to 3 sentences: the problem, who has it, why now. Reeve copies this into every ticket, cut at 1,500 characters.>
+<1 to 3 sentences: the problem, who has it, why now.>
 
 ## What Changes
 
@@ -81,7 +80,7 @@ Source: <the document's title or path>.
 - [ ] 2.1 <task>
 ```
 
-Reeve's parser rejects, and `ccm-propose-check` reports with the same rule names:
+`ccm-openspec-check` reports, by these rule names:
 
 - a section heading that is not `## N. Title` with a positive integer and a title (`section-title`), numbers that do not increase (`section-order`), or no section at all (`no-section`);
 - a section with no task (`empty-section`), a task outside a section (`task-outside-section`), a numbered list marker on a task (`task-marker`);
@@ -90,9 +89,9 @@ Reeve's parser rejects, and `ccm-propose-check` reports with the same rule names
 
 Every box is empty in a new change (`task-checked`). Two or three sections per change; more than three is `section-count`, so the later sections become another change.
 
-Each section ticket is graded on five dimensions, 1 to 5, and needs 4 on each:
+Hold each section to five dimensions:
 
-| Dimension | What earns a 4 or 5 in a section |
+| Dimension | What a section needs |
 |---|---|
 | clarity | The title states the outcome; a reader can state the goal in one sentence |
 | scope | One repository, one coherent slice, one PR; nothing in it depends on a later section |
@@ -102,11 +101,11 @@ Each section ticket is graded on five dimensions, 1 to 5, and needs 4 on each:
 
 Write tasks as instructions with the result in the sentence: "Add `reset(counter)` to `src/counter.js`, setting `counter.value` to 0 and returning 0, and export it", not "Implement reset". A task that needs an owner decision is a Step 3 question, not a task.
 
-Order sections by dependency: section 2 may use what section 1 built, never the reverse. A section's ticket body lists every earlier section's tasks, so a later section may refer to them by id.
+Order sections by dependency: section 2 may use what section 1 built, never the reverse. A later section may refer to an earlier section's tasks by id.
 
 ## Delta specs
 
-`specs/<capability>/spec.md`, one folder per capability, one segment of kebab-case (`capability-name`; a nested path such as `identity/user-auth` is refused). Use the capability's exact folder name under `openspec/specs/` when it exists.
+`specs/<capability>/spec.md`, one folder per capability, in kebab-case (`capability-name`). Use the capability's exact folder name under `openspec/specs/` when it exists.
 
 ```markdown
 ## Purpose
@@ -139,10 +138,9 @@ The system SHALL <one decision>.
 - TO: `### Requirement: <new name>`
 ```
 
-- A delta for a capability with no `openspec/specs/<capability>/spec.md` on the base branch needs `## Purpose` with text (Reeve's `new-capability-purpose`: `openspec archive` would otherwise write a placeholder Purpose that strict validation rejects, and the archive ticket could not finish).
+- A delta for a capability with no `openspec/specs/<capability>/spec.md` on the base branch needs `## Purpose` with text (`new-capability-purpose`: `openspec archive` would otherwise write a placeholder Purpose that strict validation rejects, and the archive could not finish).
 - A MODIFIED requirement copies the whole current block, its body and every scenario, by its exact name, then edits it. `openspec archive` replaces the block by name, so a scenario left out is deleted. A MODIFIED, REMOVED, or RENAMED FROM name not in the current spec is `requirement-not-found`. A capability needing a MODIFIED delta but having no spec needs `/ccmagic:spec-baseline --capability <name>` first; say so at Stop 1.
 - Every ADDED or MODIFIED requirement has at least one scenario with a WHEN and a THEN.
-- Requirement bodies under 500 characters, at most 4 scenarios per requirement, names free of backticks, `@`, `<`, `>`, `&`, URLs, and trailing punctuation (Reeve rewrites these in ticket bodies).
 - SHALL statements of behavior, not of code: no file, class, or function names in a spec. Those belong in `tasks.md` and the proposal's Impact.
 
 ## Writing

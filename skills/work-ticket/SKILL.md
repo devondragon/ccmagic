@@ -2,7 +2,7 @@
 name: work-ticket
 description: End-to-end ticket workflow. Detects your tracker (Linear, GitHub Issues, or JIRA), looks up the ticket, assigns it to you, moves it to In Progress, triages the work type, creates a branch, executes the work (delegating to /ccmagic:debug for bugs), validates scope, then commits and opens a PR.
 user-invocable: true
-allowed-tools: Read(*), Write(*), Edit(*), Bash(git:*, gh:*, mkdir:*, timeout:*, gtimeout:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-context *), Bash(ccm-context *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-acceptance *), Bash(ccm-acceptance *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope *), Bash(ccm-openspec-scope *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-version *), Bash(ccm-openspec-version *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta *), Bash(ccm-spec-delta *), Glob(*), Grep(*), Task(*), TodoWrite(*), AskUserQuestion(*), Skill(*)
+allowed-tools: Read(*), Write(*), Edit(*), Bash(git:*, gh:*, mkdir:*, timeout:*, gtimeout:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-context *), Bash(ccm-context *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-ext *), Bash(ccm-ext *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-version *), Bash(ccm-openspec-version *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-spec-delta *), Bash(ccm-spec-delta *), Glob(*), Grep(*), Task(*), TodoWrite(*), AskUserQuestion(*), Skill(*)
 argument-hint: Ticket ID (e.g. ENG-123, PROJ-456, or a GitHub issue number like 42)
 model: inherit
 ---
@@ -12,6 +12,8 @@ model: inherit
 Given a ticket ID, handles the full development lifecycle from ticket lookup through PR creation. Works with Linear, GitHub Issues, or JIRA.
 
 **On invocation, announce:** "I'll resolve your tracker, look up the ticket, classify it (quick fix / complex feature / debugging), create a branch, execute the work, review it, and open the PR. I'll pause at the classification and PR steps for your confirmation."
+
+An extension can add rules to this skill at each line marked **Extension point** (`docs/extensions.md`). With no active extension, every such line is a no-op.
 
 ## Sacred Rule: Never Guess Ticket Content
 
@@ -73,15 +75,7 @@ Use the available Linear MCP tool (e.g. `mcp__claude_ai_Linear__get_issue`) with
 
 **Under prompt-relay** (contract §7), **or when orchestrated** (`orchestrator:` in the grounding block, contract §8, any transport): skip the fetch and read `title` and `description` (and any acceptance criteria) from the grounding block's `ticket_content:` section (contract §2). If that section is absent, stop with the setup-error message per contract §7 `fetch_ticket` (orchestrated: emit `needs-human` per contract §8); never guess, and never spawn a helper to fetch it. The "If not found" stop text below applies only to the MCP path.
 
-<!-- ccmagic:spec-only -->
-**Only when the grounding block has a `spec:` section** (a Reeve spec ticket, contract §2), and not on a fix pass: before any other work, check the ticket against the checkout, as its own Bash call:
-
-```bash
-"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope" --precheck --repo {spec.repo} {spec.change} {spec.section}
-```
-
-It checks that `section` is not `parent` (the parent carries no work), that `repo` is this checkout's `owner/name` ignoring case, that `openspec/changes/{change}/tasks.md` exists, for a section that `tasks.md` has a `## {section}.` heading with at least one task, and for the archive that no folder under `openspec/changes/archive/` is already this change's archive. Exit 0: keep its `tasks` (the section's task ids, or every task id for the archive) and `unchecked` lists for Steps 5 to 7. Any other exit: stop with `needs-human`, `reason: spec ticket check failed ({rule}): {detail}` (or `cannot run the spec ticket check: {detail}` when it printed no `rule`), before creating a branch or changing a file.
-<!-- /ccmagic:spec-only -->
+**Extension point `work.before-work`.** Read this section of each active extension's `work-ticket` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
 
 ### GitHub
 
@@ -180,41 +174,7 @@ git checkout -b {branch-name}
 
 ## Step 5: Execute the work
 
-<!-- ccmagic:spec-only -->
-**Only when the grounding block has a `spec:` section.** The ticket is one section of an OpenSpec change, or the change's archive. The rules below come on top of the path you take, and nothing here applies to any other ticket.
-
-For a section (`section:` is a number N):
-
-- Read section N's task lines from `openspec/changes/{change}/tasks.md` in the checkout (the `tasks` list from Step 1). They are the work: the ticket body's copy can be older, and when the two lists differ, say so in the PR body ("the ticket listed 2.1, 2.2; tasks.md section 2 now lists 2.1, 2.2, 2.3") and build what `tasks.md` says. You may read `proposal.md`, `design.md`, the change's delta specs, and `openspec/specs/**` for context.
-- Implement section N's tasks, and only those. Then change each of section N's checkboxes from unchecked to `[x]`, and change no other character in `tasks.md`.
-- Change nothing else under `openspec/`: no other section's box or text, no text of your own tasks, no `proposal.md`, `design.md`, delta spec, or `.openspec.yaml`, no other change's folder, nothing under `openspec/changes/archive/`, `openspec/specs/`, or `openspec/config.yaml`.
-- Run no `openspec` command that writes (`openspec archive`, `openspec new`, and the like). `openspec validate --all --strict --no-interactive` only reads, and may be run.
-- A task you cannot do as written (wrong, impossible, or needing a decision) is a `needs-human` stop whose `reason` names the task id and why. Never edit the task text to match what you built. Never open a PR that ticks only some of the section's tasks: if you can do only some, stop with `needs-human` naming the ones left.
-
-For the archive (`section: archive`), run the *Archive procedure* below in place of this step's paths and of Step 6.
-
-#### Archive procedure
-
-`{base-ref}` below is `origin/{base-branch}` after `git fetch origin {base-branch}` (its own Bash call), so the check sees the base tip the merge gate sees; with no `origin` remote it is `{base-branch}`. Run each command as its own Bash call, at the repository root.
-
-1. Run `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-version"` (the bare name only when the path form is not found or is denied) and read its JSON. On `status` `ok`, continue. On `newer` (a later 1.x release), continue and print one warning line: `OpenSpec {version} is newer than {tested}; the format rules were checked against {tested}.` On `too-old`, `unsupported`, or `missing` (exit 1), stop: `reason: openspec {version, or "missing or unreadable"}; the archive needs {tested} or a newer 1.x release (npm i -g @fission-ai/openspec@{tested})`.
-2. Read `.openspec.yaml` and `tasks.md` in `openspec/changes/{change}/`.
-3. Every task in `tasks.md` must be checked: the `unchecked` list from Step 1 is empty. Otherwise stop, naming the unchecked task ids. (`openspec archive` archives over unchecked tasks with only a warning, so this step is what enforces it.)
-4. Run `openspec archive {change} --yes`, with no other flag (not `--skip-specs`, not `--no-validate`).
-5. Run `openspec validate --all --strict --no-interactive`. A failure stops with the validator's first lines, joined into one line, as the reason. Never edit a file to make validation pass, a placeholder Purpose included.
-6. Run `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope" --worktree {change} archive {base-ref}`. Unless it exits 0, stop: `reason: spec scope check failed ({rule}): {detail}`.
-7. Continue with Step 7 (commit, push, and open the PR). The handshake's `tasks_done:` is `[]`.
-
-A stop in any of steps 1 to 6 ends the same way: restore the worktree with two separate Bash calls, `git checkout -- openspec` and then `git clean -fd -- openspec`, open no PR, and return `needs-human` with the reason.
-<!-- /ccmagic:spec-only -->
-
-<!-- ccmagic:plain-delta -->
-**Only when the base has `openspec/specs/` and the grounding block has no `spec:` section, and the ticket description contains `openspec archive`** (it may be the archive ticket of a Reeve requirements approval, RV-136), and not on a fix pass. Read `${CLAUDE_SKILL_DIR}/spec-delta.md` and run its *Approval check*. When it finds the approval's archive ticket, run that file's *Approval archive procedure* in place of this step's paths, the spec delta block at the end of this step, and Step 6.
-<!-- /ccmagic:plain-delta -->
-
-### Acceptance tests (all paths)
-
-Reeve can write a ticket's acceptance tests in a separate tests ticket that merges before the build (RV-134); `${CLAUDE_SKILL_DIR}/acceptance.md` holds the rules. When the description carries a `reeve:acceptance` block, the ticket is a tests ticket: follow that file's *Tests ticket* section, which writes only the tests and the marker and treats "Criteria to test" as input, not scope. Otherwise, before the path you take, run that file's `ccm-acceptance` find check; when the ticket has acceptance tests, follow its *Build with acceptance tests* section: delete the marker, run the tests, never edit them, and stop naming a test that cannot pass.
+**Extension point `work.rules`.** Read this section of each active extension's `work-ticket` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
 
 ### Quick Fix path
 
@@ -263,9 +223,7 @@ On JVM projects each build tool invocation is slow, so keep the count down:
 
 ---
 
-<!-- ccmagic:plain-delta -->
-**Only when the base has `openspec/specs/` and the grounding block has no `spec:` section** (a plain ticket in a repository with OpenSpec specs), and not on a fix pass. A plain ticket that changes specified behavior carries its own spec delta, archived in the same PR as the code. After the implementation and before Step 6, read `${CLAUDE_SKILL_DIR}/spec-delta.md` and follow its *Spec delta* section: it decides whether specified behavior changed, writes and archives the delta when it did, and gives the run's `spec_delta`. A branch that already carries the archive from an earlier run keeps it, whichever run made it, and reports its folder. A requirements approval's archive ticket skips this block: its *Approval archive procedure* runs instead.
-<!-- /ccmagic:plain-delta -->
+**Only when the base has `openspec/specs/` and the grounding block has no `spec:` section** (a plain ticket in a repository with OpenSpec specs), and not on a fix pass. A plain ticket that changes specified behavior carries its own spec delta, archived in the same PR as the code. After the implementation and before Step 6, read `${CLAUDE_SKILL_DIR}/spec-delta.md` and follow its *Spec delta* section: it decides whether specified behavior changed, writes and archives the delta when it did, and gives the run's `spec_delta`. A branch that already carries the archive from an earlier run keeps it, whichever run made it, and reports its folder.
 
 ## Step 6: Validate scope
 
@@ -284,8 +242,6 @@ Read the changed files to confirm the implementation aligns with the ticket. **A
 
 **Invariant self-check.** Identify any invariant the change's correctness or safety depends on — *especially one the change itself asserts* in a comment, doc, or the PR body (e.g. "every /js asset is fingerprinted", "all callers hold the lock"). Verify each one actually holds repo-wide with a search across every mechanism that could violate it, before shipping. A violated invariant is a gap like any unmet acceptance criterion: close it, or surface it (autonomous mode: close it or `needs-human` — never ship on a premise the repo violates).
 
-On a tests ticket (a `reeve:acceptance` block), the criteria are the block's own "Acceptance criteria"; its "Criteria to test" are the parent's, and are input (`acceptance.md`). On a build with acceptance tests, each acceptance test is a criterion too.
-
 For each acceptance criterion or stated goal in the ticket, report:
 - **Addressed** — describe how.
 - **Partially addressed** — explain the gap.
@@ -295,15 +251,7 @@ If there are gaps, offer two options:
 1. Continue working to address them.
 2. Proceed to commit and note the gaps in the PR description.
 
-<!-- ccmagic:spec-only -->
-**Only when the grounding block has a `spec:` section, for a section ticket** (the archive procedure in Step 5 ran its own check). Before the first push, check the branch's OpenSpec files with the merge gate's file rules, as its own Bash call, with `{base-ref}` as in Step 5's *Archive procedure*:
-
-```bash
-"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope" --worktree {spec.change} {spec.section} {base-ref}
-```
-
-`--worktree` includes the uncommitted changes to tracked files, staged new files, and untracked files under `openspec/` (it skips untracked files elsewhere, such as session files, and anything that is not a regular file or a symlink). Exit 0: keep its `tasks_done` list for the handshake. Exit 1: a rule failed; fix what it names when the fix is within the section rules (for example a box you ticked by mistake), and run it again; otherwise stop with `needs-human`, `reason: spec scope check failed ({rule}): {detail}`, before committing. Any other exit: stop with `needs-human`, `reason: cannot run the spec scope check: {detail}`.
-<!-- /ccmagic:spec-only -->
+**Extension point `work.pre-push`.** Read this section of each active extension's `work-ticket` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
 
 > Note: scope validation is complementary to the code review run in Step 5 — review checks code quality, scope validation checks ticket coverage. Both matter. If you ran `/ccmagic:review-ticket` in Step 5, the scope drift section already gives you a head start here.
 
@@ -328,15 +276,14 @@ Confirm the PR with the user before creating it.
 
 **Draft until finish.** When `draft_until_finish` is `true` (a `draft_until_finish: true` line in the grounding block, else the `config` object from `ccm-context`), create the PR as a draft: pass `--draft` to `gh pr create`. `/ccmagic:finish-ticket` marks it ready for review at its Step 5b. Never mark it ready here, and never in a fix pass. Absent the key, or with `false`, open the PR as before.
 
-<!-- ccmagic:plain-delta -->
 **Only when the base has `openspec/specs/` and the grounding block has no `spec:` section** (Step 5's spec delta block ran its decision). The PR body gets a `## OpenSpec` section, one of:
 
 - `Spec delta: archived as {spec_delta}/.` then one line per capability naming each requirement and its operation (`inbox: MODIFIED "Inbox expiry"`), then `Strict validation passed after the archive (openspec {version}).`
 - `Spec delta: none. No specified behavior changed: {one sentence}.` naming the requirements you checked as `openspec/specs/{cap}/spec.md:{line}`, or `no capability covers {area}`.
-- For a requirements approval's archive ticket: `Approval archive: archived {change} as {spec_delta}/, tasks left unchecked as the approval wrote them.` then `Strict validation passed after the archive (openspec {version}).` The PR body says the PR carries only the result of `openspec archive {change} --yes`.
-<!-- /ccmagic:plain-delta -->
 
-After the PR is created, capture the PR URL returned by `gh pr create`. **Review head check (RV-178).** Then, and again after any later push to the PR branch in this run (a fix of a review finding, a fix for PR feedback, a merge of the base), and before Step 8 moves the ticket to In Review or the `done` handshake: read `${CLAUDE_SKILL_DIR}/review-head.md` and run its check. It reads the PR head with `gh pr view {PR_NUMBER} --json headRefOid --jq .headRefOid`, reruns `/ccmagic:review-ticket` on the new head when the last review read another commit (or uncommitted changes that were edited after it), and confirms the report's `head:` equals the PR head. Skip it when orchestrated (`orchestrator:` in the grounding block): `/ccmagic:auto-ticket` re-reviews the pushed head itself. In autonomous mode a review that cannot be brought to the PR head is `needs-human`, never `done`.
+**Extension point `work.pr-body`.** Read this section of each active extension's `work-ticket` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
+
+After the PR is created, capture the PR URL returned by `gh pr create`. **Review head check.** Then, and again after any later push to the PR branch in this run (a fix of a review finding, a fix for PR feedback, a merge of the base), and before Step 8 moves the ticket to In Review or the `done` handshake: read `${CLAUDE_SKILL_DIR}/review-head.md` and run its check. It reads the PR head with `gh pr view {PR_NUMBER} --json headRefOid --jq .headRefOid`, reruns `/ccmagic:review-ticket` on the new head when the last review read another commit (or uncommitted changes that were edited after it), and confirms the report's `head:` equals the PR head. Skip it when orchestrated (`orchestrator:` in the grounding block): `/ccmagic:auto-ticket` re-reviews the pushed head itself. In autonomous mode a review that cannot be brought to the PR head is `needs-human`, never `done`.
 
 ---
 
@@ -420,15 +367,9 @@ When the grounding block carries `fix_pass:`, `/ccmagic:auto-ticket` is sending 
 5. **Leave the changes uncommitted.** No `git add`, `git commit`, `git push`, or `gh pr` command: the orchestrator's push step commits and pushes the pass, and only after a `done`.
 6. **Report** an `applied_findings:` section (one line per listed item, `- {id/title}: {file}`, with `; invariant test: {test file and name}` for an item fixed under §9, or `; declined: {kind}: {why}` for a `[fix-now]` item declined under item 1) and, when there is something for the commit body (a §9 corpus sampled down, an invariant derived from a finding with no inputs), a `commit_notes:` section with lines of the form `- {file}: {note}`, naming the repository file the note concerns (for a §9 note, the invariant test), both `~~~`-fenced, just before the handshake (contract §3).
 
-<!-- ccmagic:plain-delta -->
-**Only when the base has `openspec/specs/` and the grounding block has no `spec:` section.** A fix pass changes nothing under `openspec/` unless a listed item concerns the spec delta; for such an item, and on a requirements approval's archive ticket, follow the *Fix pass* section of `${CLAUDE_SKILL_DIR}/spec-delta.md`. A fix pass that changed the delta carries `spec_delta:` with the new value; every other fix pass leaves `openspec/` alone and emits no `spec_delta:` line.
-<!-- /ccmagic:plain-delta -->
+**Only when the base has `openspec/specs/` and the grounding block has no `spec:` section.** A fix pass changes nothing under `openspec/` unless a listed item concerns the spec delta; for such an item, follow the *Fix pass* section of `${CLAUDE_SKILL_DIR}/spec-delta.md`. A fix pass that changed the delta carries `spec_delta:` with the new value; every other fix pass leaves `openspec/` alone and emits no `spec_delta:` line.
 
-<!-- ccmagic:spec-only -->
-**Only when the grounding block has a `spec:` section.** A fix pass follows Step 5's section rules too: it changes nothing under `openspec/`, ticks and unticks no box, and before it reports `done` it runs the Step 6 scope check (for the archive, `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-openspec-scope" --worktree {change} archive {base-ref}`); a failure is a `needs-human` naming the rule. Its handshake carries `tasks_done: []`.
-<!-- /ccmagic:spec-only -->
-
-On a tests ticket or a build with acceptance tests, a fix pass also follows `${CLAUDE_SKILL_DIR}/acceptance.md` and runs its `ccm-acceptance` check before it reports `done`.
+**Extension point `work.fix-pass`.** Read this section of each active extension's `work-ticket` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
 
 An item that cannot be fixed within the ticket's scope → `needs-human` naming it (an item marked `[fix-now]` is declined instead, item 1). The handshake on a fix pass has no `requested_state:`:
 
@@ -458,25 +399,15 @@ follow_ups: [<any tickets or deferrals noted>]
 requested_state: <In Review when orchestrated or under prompt-relay; omit otherwise>
 ```
 
-<!-- ccmagic:spec-only -->
-**Only when the grounding block has a `spec:` section.** Every handshake this step emits, on `done`, on `needs-human`, and on a fix pass, carries one more line right after `follow_ups:`:
+**Extension point `work.handshake`.** Read this section of each active extension's `work-ticket` addendum (`extensions` in the grounding block, else `extensions.active` from `ccm-context`) and follow it; with none, go on.
 
-```
-tasks_done: [<task ids whose boxes this step changed from unchecked to checked>]
-```
-
-On `done` for a section it is the `tasks_done` list from the Step 6 scope check. On a stop, it lists the ids of the boxes you ticked before stopping. It is `[]` for the archive, for a stop before any box, and on every fix pass.
-<!-- /ccmagic:spec-only -->
-
-<!-- ccmagic:plain-delta -->
 **Only when the base has `openspec/specs/` and the grounding block has no `spec:` section.** Once Step 5's spec delta block has decided, every handshake of the first pass, on `done` and on `needs-human`, and the handshake of a fix pass that changed the delta, carries one more line right after `follow_ups:`:
 
 ```
 spec_delta: none | openspec/changes/archive/<folder>
 ```
 
-It is the `spec_delta` from the scope check, or `none` when no specified behavior changed. On a branch that already carried the archive when this run started, it is that folder, whichever run archived it; never `none` and never left out because this run archived nothing. A stop before the decision, a stop after deciding that behavior changed but before the scope check passed, and a fix pass that left `openspec/` alone, emit no such line: never write `none` for a delta that was needed and not archived. On a requirements approval's archive ticket it is the `folder` from the *Approval archive procedure*'s scope check, on `done` only, since Reeve's gate requires the run record's `spec_delta` to name that folder; a stop in that procedure emits no such line.
-<!-- /ccmagic:plain-delta -->
+It is the `spec_delta` from the scope check, or `none` when no specified behavior changed. On a branch that already carried the archive when this run started, it is that folder, whichever run archived it; never `none` and never left out because this run archived nothing. A stop before the decision, a stop after deciding that behavior changed but before the scope check passed, and a fix pass that left `openspec/` alone, emit no such line: never write `none` for a delta that was needed and not archived.
 
 ---
 

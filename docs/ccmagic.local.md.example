@@ -52,15 +52,18 @@ autonomous: false
 # exist — and always on GitHub Issues, which have no custom states.
 needs_human_label: needs-human
 
-# Who merges. `self` (default) merges from the run. `reeve` hands the PR off to an
-# external merge gate instead of merging: on Linear/JIRA it moves the ticket to
+# Who merges. `self` (default) merges from the run. Any other value is the name
+# of an external merge gate, and the run hands the PR off to it instead of
+# merging: on Linear/JIRA it moves the ticket to
 # merge_handoff_state; on GitHub Issues it applies the awaiting-merge label and
 # leaves the issue open; under prompt-relay it reports the requested state. It
 # never merges. Interactive finish-ticket offers the hand-off and lets you merge anyway.
 # Unlike needs_human_state above, there is no fallback: if merge_handoff_state
 # doesn't exist in your tracker, the run parks needs-human instead of merging.
-# With reeve, /ccmagic:auto-ticket also files no follow-up tickets: it records
-# each one in the run record (kind, severity, key) for Reeve's findings list.
+# With an external gate, /ccmagic:auto-ticket also files no follow-up tickets:
+# it records each one in the run record (kind, severity, key) for the gate's
+# findings list. The gate's extra rules come from an extension (extensions,
+# below; docs/extensions.md).
 # merge_owner: self
 # merge_handoff_state: Awaiting Merge
 
@@ -115,13 +118,6 @@ max_feedback_passes: 3
 # off drops them instead of listing them.
 # visual_checklist: on
 
-# Reeve acceptance tests (RV-134): the directory that holds each ticket's tests
-# (<path>/<TICKET>/) and the directory of the empty marker files
-# (<pending>/<TICKET>), as in reeve.yml's acceptance block. Set both or
-# neither; without them, work-ticket finds a ticket's tests by name.
-# acceptance_path: e2e/acceptance
-# acceptance_pending: acceptance-pending
-
 # --- Validation (/ccmagic:validate, /ccmagic:test, and the autonomous validate step) ---
 # bin/ccm-validate runs format, lint, types, test, and build checks, one command
 # each, and the command's exit code is the verdict. A validate_<check> key sets
@@ -140,7 +136,7 @@ max_feedback_passes: 3
 # Bash call, then --wait until it finishes), since a single Bash tool call
 # stops at 10 minutes; set it above 540 when a check,
 # such as a test suite with integration tests, takes longer than 9 minutes.
-# A failed test check runs once more under the same limit (RV-166): only the
+# A failed test check runs once more under the same limit: only the
 # failed files when the test command, or the package.json script it runs, is a
 # plain vitest or jest call and the run's summary accounts for every failure
 # (one file at a time, without coverage), and the whole command otherwise,
@@ -187,7 +183,7 @@ Copy this file to **`.claude/ccmagic.local.md`** in your project root and edit t
 | `autonomous` | Default mode when no `--autonomous` flag and no orchestrator grounding block is passed. | `false` |
 | `needs_human_state` | Tracker state a parked ("needs a human") ticket is moved to during an autonomous run. | none (falls back to `needs_human_label`) |
 | `needs_human_label` | Fallback label applied when `needs_human_state` doesn't exist (and always on GitHub). | `needs-human` |
-| `merge_owner` | `self` merges from the run; `reeve` hands off to an external gate and never merges, and `/ccmagic:auto-ticket` records its follow-ups for Reeve instead of filing them. | `self` |
+| `merge_owner` | `self` merges from the run; any other value names an external gate: the run hands off to it and never merges, and `/ccmagic:auto-ticket` records its follow-ups for that gate instead of filing them. The gate's extra rules come from an extension. | `self` |
 | `merge_handoff_state` | Tracker state a handed-off ticket moves to on Linear/JIRA; applies the `awaiting-merge` label instead and leaves the issue open on GitHub, which has no custom states. | `Awaiting Merge` |
 | `draft_until_finish` | `true` opens the PR as a draft and marks it ready for review only at the finish step, before the merge or hand-off. | `false` |
 | `max_feedback_passes` | Cap on the `pr-feedback` loop in an autonomous run before parking. | `3` |
@@ -197,7 +193,6 @@ Copy this file to **`.claude/ccmagic.local.md`** in your project root and edit t
 | `ci_timeout_minutes` | Max minutes to wait for CI to settle before parking on timeout. | `30` |
 | `ci_poll_interval_seconds` | Interval for the `gh pr checks --watch` CI wait in an autonomous run. | `60` |
 | `visual_checklist` | `on` lists the visual criteria an autonomous run could not check on the run summary's UAT checklist; `off` drops them instead. | `on` |
-| `acceptance_path`, `acceptance_pending` | Where Reeve's acceptance tests (`<path>/<TICKET>/`) and their marker files (`<pending>/<TICKET>`) live, for `ccm-acceptance`; set both or neither. | found by the ticket's name |
 | `validate_format`, `validate_lint`, `validate_types`, `validate_test`, `validate_build` | Command for that `ccm-validate` check; `none` disables it. | detected from the project manifest |
 | `validate_timeout_seconds` | Per-check time limit for `ccm-validate`, at most 7200; a check that hits it fails as "timed out". It also bounds the install of missing Node dependencies, where hitting it is an `environment` result. Above 540, `/ccmagic:validate` runs the checks detached (`--start`, then `--wait`). | `540` |
 | `model_<step>` | Per-step model override (`model_work_ticket` … `model_push`, `model_visual`). | Balanced mapping |
@@ -224,7 +219,7 @@ A skill enters autonomous mode when the first present signal (in priority order)
 2. An `autonomous: true` line in the grounding block that `/ccmagic:auto-ticket` prepends when it invokes a sub-skill.
 3. `autonomous: true` in `ccmagic.local.md` — this project file, or the user-level `~/.claude/ccmagic.local.md` (project wins; see *Recognized keys* for the full precedence).
 
-The core safety property is **not** "avoid merging" — for solo-dev projects, auto-merge with no human in the loop is fine. It's that when work is genuinely uncertain or needs a human decision, the run **parks** the ticket instead of guessing or stalling: it does not merge, moves the ticket to `needs_human_state` (or applies `needs_human_label` if that state doesn't exist), posts a comment explaining exactly what it's waiting on, and exits cleanly. A repo whose merges belong to an external gate sets `merge_owner: reeve`; `finish-ticket` then hands the open PR off instead of merging: on Linear/JIRA it moves the ticket to `merge_handoff_state`, on GitHub Issues it applies the `awaiting-merge` label and leaves the issue open, and under the prompt-relay transport it reports the requested state in the handshake rather than transitioning it directly. Every autonomous run ends **merged**, **handed-off** (only with `merge_owner: reeve`), or **parked-needs-human**. It never hangs.
+The core safety property is **not** "avoid merging" — for solo-dev projects, auto-merge with no human in the loop is fine. It's that when work is genuinely uncertain or needs a human decision, the run **parks** the ticket instead of guessing or stalling: it does not merge, moves the ticket to `needs_human_state` (or applies `needs_human_label` if that state doesn't exist), posts a comment explaining exactly what it's waiting on, and exits cleanly. A repo whose merges belong to an external gate sets `merge_owner` to the gate's name; `finish-ticket` then hands the open PR off instead of merging: on Linear/JIRA it moves the ticket to `merge_handoff_state`, on GitHub Issues it applies the `awaiting-merge` label and leaves the issue open, and under the prompt-relay transport it reports the requested state in the handshake rather than transitioning it directly. Every autonomous run ends **merged**, **handed-off** (only when `merge_owner` is not `self`), or **parked-needs-human**. It never hangs.
 
 See the plugin's `README.md` (*Autonomous mode*) for the full flow and the `/ccmagic:auto-ticket` skill for the orchestration contract.
 

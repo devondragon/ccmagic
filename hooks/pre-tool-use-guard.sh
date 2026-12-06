@@ -9,7 +9,8 @@
 # Rules:
 #   Merge gate: `gh pr merge` (or a PUT to .../pulls/N/merge via `gh api`).
 #     Autonomous: denied unless bin/ccm-merge-gate passes; always denied when
-#     merge_owner is reeve. No override.
+#     merge_owner is not self (it names an external gate that owns the
+#     merge). No override.
 #     Interactive: gated only with `merge_guard: on`; the user can merge past
 #     it, and the command is then prefixed with CCMAGIC_MERGE_OVERRIDE=1.
 #   Force push: `git push --force`, `-f`, `--force-with-lease`, or a `+refspec`.
@@ -40,15 +41,15 @@
 #     `openspec` key, for a PR whose base has openspec/specs/. The guard runs
 #     `ccm-spec-delta record HEAD_SHA BASE`; when it names an archive folder
 #     and the record's `spec_delta` is missing or different, the post is
-#     denied, so Reeve's gate never parks the PR with spec-mismatch for a
-#     key the run left out (RD-174).
+#     denied, so an external merge gate that checks the record never parks
+#     the PR with spec-mismatch for a key the run left out (RD-174).
 #     BASE is the PR's base tip as GitHub reports it (baseRefOid), fetched
 #     when the checkout lacks it, never a local ref that may be stale.
 #     Autonomous: denied. No override.
 #     Interactive: denied until the user confirms; the command is then
 #     prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1.
 #     Fails open: when the record, the base, or the script's answer cannot be
-#     read, the post goes ahead and Reeve's gate still checks it. Not read: a
+#     read, the post goes ahead and any external gate still checks it. Not read: a
 #     body built with $(...), a body file named through a variable or by a
 #     relative path after a cd, and posts made through an MCP tool.
 #
@@ -167,7 +168,8 @@ run_records() {
 if [ "$is_post" = true ] && { [ "$autonomous" = true ] || ! has_prefix CCMAGIC_ALLOW_SPEC_DELTA; }; then
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
-    # A Reeve spec ticket's record carries an `openspec` key and no
+    # A record with an `openspec` key (a key an extension adds for a ticket
+    # that implements part of a change, docs/extensions.md) has no
     # spec_delta; a record without a PR or a head binds to nothing to check.
     jq -e '.ccmagic | has("openspec") | not' <<<"$rec" >/dev/null || continue
     rec_head=$(jq -r '.ccmagic.head_sha // empty | strings' <<<"$rec")
@@ -176,7 +178,7 @@ if [ "$is_post" = true ] && { [ "$autonomous" = true ] || ! has_prefix CCMAGIC_A
     { [ -n "$rec_head" ] && [ -n "$rec_pr" ]; } || continue
     git rev-parse --verify --quiet "$rec_head^{commit}" >/dev/null 2>&1 || continue
     # The base tip as GitHub has it, not the local ref, which can be stale:
-    # Reeve's gate lists the PR's files from the merge base with that tip, and
+    # a merge gate lists the PR's files from the merge base with that tip, and
     # a stale one would count another PR's archive folder as this PR's.
     base=$(gh pr view "$rec_pr" ${rec_repo:+--repo "$rec_repo"} --json baseRefName,baseRefOid 2>/dev/null) || continue
     base_name=$(jq -r '.baseRefName // empty | strings' <<<"$base" 2>/dev/null)
@@ -198,7 +200,7 @@ if [ "$is_post" = true ] && { [ "$autonomous" = true ] || ! has_prefix CCMAGIC_A
       elif .spec_delta == "" then "has an empty spec_delta"
       else "has \"spec_delta\": \(.spec_delta | tojson)" end' <<<"$rec")
     [ -n "$why" ] || continue
-    msg="ccmagic: the run record for PR #$rec_pr $why, but the PR head ${rec_head:0:7} adds the archive folder $want (ccm-spec-delta record $rec_head $base_ref). Reeve's gate parks the PR with spec-mismatch when they differ. Set \"spec_delta\": \"$want\" as the last key inside ccmagic, right after follow_ups (before ci, when present), and post again."
+    msg="ccmagic: the run record for PR #$rec_pr $why, but the PR head ${rec_head:0:7} adds the archive folder $want (ccm-spec-delta record $rec_head $base_ref). A merge gate that checks the record parks the PR with spec-mismatch when they differ. Set \"spec_delta\": \"$want\" as the last key inside ccmagic, right after follow_ups (before ci, when present), and post again."
     if [ "$autonomous" = true ]; then deny "$msg"; fi
     deny "$msg Only if the user explicitly says the record is right as it is, rerun the same command prefixed with CCMAGIC_ALLOW_SPEC_DELTA=1."
   done < <(run_records)
@@ -221,8 +223,8 @@ if [ "$is_merge" = true ]; then
   merge_owner=$(jq -r '.merge_owner // "self"' <<<"$cfg")
   guard=$(jq -r '.merge_guard // "off"' <<<"$cfg")
 
-  if [ "$autonomous" = true ] && [ "$merge_owner" = reeve ]; then
-    deny "ccmagic: merge_owner is reeve, so this run must not merge. Take the hand-off path instead (move the ticket to merge_handoff_state and report 'handed off to reeve')."
+  if [ "$autonomous" = true ] && [ -n "$merge_owner" ] && [ "$merge_owner" != self ]; then
+    deny "ccmagic: merge_owner is $merge_owner, so this run must not merge. Take the hand-off path instead (move the ticket to merge_handoff_state and report 'handed off to $merge_owner')."
   fi
   if [ "$autonomous" = true ] || { [ "$guard" = on ] && ! has_prefix CCMAGIC_MERGE_OVERRIDE; }; then
     if ! gate=$("$bin/ccm-merge-gate" ${merge_pr:+"$merge_pr"} 2>/dev/null); then

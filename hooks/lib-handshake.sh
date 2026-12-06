@@ -8,7 +8,6 @@
 #   head: <sha>                  (review-ticket only: the commit the review read)
 #   reason: <one line>
 #   follow_ups: [...]
-#   tasks_done: [ids]            (optional: work step on a Reeve spec ticket only)
 #   spec_delta: none | <folder>  (optional: work step on a plain ticket in a repo with specs)
 #   requested_state: <state>     (optional: a tracker state change the step needs)
 #   <key>: <value>               (optional: a key an active extension declares
@@ -52,7 +51,6 @@ ccm_handshake_problem() {
         if (l ~ /^[[:space:]]*follow_ups:/) { follow = 1; continue }
         if (l ~ /^[[:space:]]*requested_state:/) continue
         if (l ~ /^[[:space:]]*head:/) continue
-        if (l ~ /^[[:space:]]*tasks_done:/) continue
         if (l ~ /^[[:space:]]*spec_delta:/) continue
         if (match(l, /^[[:space:]]*[a-z][a-z0-9_]*:/)) { k = substr(l, RSTART, RLENGTH - 1); sub(/^[[:space:]]+/, "", k); if (k in xk) continue }
         if (l ~ /^[[:space:]]*(- |-$|```|$)/) continue
