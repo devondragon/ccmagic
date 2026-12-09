@@ -251,6 +251,9 @@ cmd_status() {
     exists=true
     rec_branch=$(fm_value branch "$path")
     rec_head=$(fm_value head "$path")
+    # Only a hex object name is ever passed to git (a value such as --help
+    # would be read as an option).
+    if ! [[ $rec_head =~ ^[0-9a-fA-F]{4,64}$ ]]; then rec_head=""; fi
     purpose=$(fm_value purpose "$path")
     age=$(($(date +%s) - $(file_mtime "$path")))
     [ "$age" -ge 0 ] || age=0

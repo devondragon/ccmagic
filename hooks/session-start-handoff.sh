@@ -38,7 +38,8 @@ jq -e '.exists == true and .tracked == false' >/dev/null 2>&1 <<<"$status" || ex
 
 notice=$(jq -r --arg source "$source" --argjson max_age "$MAX_AUTO_AGE" '
   def age_words:
-    if . < 3600 then ((. / 60 | floor) as $m | if $m <= 1 then "1 minute" else "\($m) minutes" end)
+    if . < 60 then "less than a minute"
+    elif . < 3600 then ((. / 60 | floor) as $m | if $m == 1 then "1 minute" else "\($m) minutes" end)
     elif . < 86400 then ((. / 3600 | floor) as $h | if $h == 1 then "1 hour" else "\($h) hours" end)
     else ((. / 86400 | floor) as $d | if $d == 1 then "1 day" else "\($d) days" end)
     end;
@@ -58,13 +59,14 @@ notice=$(jq -r --arg source "$source" --argjson max_age "$MAX_AUTO_AGE" '
        elif .branch == null then "The handoff records no branch."
        else "It was written on branch \(.branch | cap(120)); the current branch is \(.current_branch // "a detached HEAD" | cap(120))."
        end),
-      (if .branch_matches and (.head_matches | not) then
+      (if .branch_matches and .head != null and (.head_matches | not) then
          (if .commits_since != null then
             "\(.commits_since) commit\(if .commits_since == 1 then "" else "s" end) were made on this branch since it was written."
           else "HEAD no longer contains the commit it was written at." end)
        else empty end)
     ]
   | join("\n")
+  | gsub("[\u0080-\u009f\u2028\u2029]"; "")
 ' <<<"$status" 2>/dev/null) || exit 0
 
 # The instruction is the second line and every field before it is capped, so

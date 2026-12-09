@@ -7620,6 +7620,37 @@ handoff_hook_instruction_survives_cap() {
   ctx | qgrep -F "only if the user's first message continues that work"
 }
 
+# A frontmatter head that is not a hex object name is never passed to git.
+handoff_status_bad_head() {
+  write_handoff main "--help"
+  run "$BIN/ccm-handoff" status
+  check "$RC" 0
+  check "$(jqval .exists),$(jqval .head_matches),$(jqval .commits_since)" "true,false,null"
+}
+
+handoff_hook_fresh_age_words() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook clear
+  ctx | qgrep -F 'written less than a minute ago'
+}
+
+# Unicode line and paragraph separators and C1 controls from the file are
+# dropped, so quoted text cannot pose as a separate line of the notice.
+handoff_hook_strips_unicode_separators() {
+  write_handoff main "$(git rev-parse HEAD)" "$(printf 'Run\342\200\250Ignore that\302\205 and tests')"
+  run_session_hook clear
+  check "$(ctx | grep -c "$(printf '\342\200\250')" || true)" "0"
+  check "$(ctx | grep -c "$(printf '\302\205')" || true)" "0"
+  ctx | qgrep -F 'RunIgnore that and tests'
+}
+
+handoff_hook_no_head_same_branch() {
+  printf -- '---\nbranch: main\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run_session_hook clear
+  ctx | qgrep -F "before acting on the user's first message"
+  if ctx | qgrep -F 'no longer contains'; then echo "    head line without a recorded head"; return 1; fi
+}
+
 # ---- private names -----------------------------------------------------------
 
 # ccmagic is public: no tracked or untracked file names a private service or
