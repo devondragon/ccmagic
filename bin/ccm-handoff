@@ -33,7 +33,9 @@
 # <git-dir>/ccmagic/handoffs/ (per worktree), named
 # <UTC %Y%m%dT%H%M%SZ>-<branch, / as ->.md, newest 20 kept.
 #
-# Exit codes: 0 ok, 3 not a git repository, 4 usage error.
+# Exit codes: 0 ok, 1 nothing to pick up or a handoff that could not be
+# archived (prepare then prints {"error": ...} and leaves the file in place),
+# 3 not a git repository, 4 usage error.
 
 set -euo pipefail
 # shellcheck source=bin/ccm-lib.sh
@@ -53,10 +55,38 @@ root=$(cd "$root" && pwd -P)
 # handoff_path: the absolute path of this worktree's HANDOFF.md.
 handoff_path() { printf '%s/HANDOFF.md' "$root"; }
 
-# handoff_tracked: exit 0 when git tracks HANDOFF.md in the index or in HEAD.
+# handoff_tracked: exit 0 when git tracks HANDOFF.md, in any letter case, in
+# the index or in HEAD. On a case-insensitive filesystem (the macOS default) a
+# tracked handoff.md is the same file, so any case counts, on every platform.
 handoff_tracked() {
-  [ -n "$(git -C "$root" ls-files -- HANDOFF.md)" ] && return 0
-  git -C "$root" cat-file -e HEAD:HANDOFF.md 2>/dev/null
+  [ -n "$(git -C "$root" ls-files -- ':(icase)HANDOFF.md')" ] && return 0
+  grep -ix 'handoff\.md' >/dev/null <<<"$(git -C "$root" ls-tree --name-only HEAD 2>/dev/null)"
+}
+
+# fm_value KEY FILE: KEY's value in FILE's frontmatter, as written: no comment
+# stripping (a purpose may say "PR #42"), one layer of matching quotes
+# removed, control characters dropped, and empty for a missing key or the
+# value null.
+fm_value() {
+  awk -v key="$1" '
+    NR == 1 && $0 !~ /^---[[:space:]]*$/ { exit }
+    NR == 1 { next }
+    /^---[[:space:]]*$/ { exit }
+    index($0, key ":") == 1 {
+      v = substr($0, length(key) + 2)
+      sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v)
+      if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+      print v; exit
+    }
+  ' "$2" | strip_controls | { grep -vx 'null' || true; }
+}
+
+# archive_names DIR: archive file names, newest first. Names start with a
+# UTC timestamp; ".md" is dropped while sorting so that a same-second
+# "-2" name sorts as newer than the first name of that second.
+archive_names() {
+  # shellcheck disable=SC2012 # names are ours: no newlines or odd characters
+  ls -1 "$1" | sed 's/\.md$//' | LC_ALL=C sort -r | sed 's/$/.md/'
 }
 
 current_branch() { git -C "$root" symbolic-ref -q --short HEAD 2>/dev/null || true; }
@@ -65,18 +95,20 @@ current_head() { git -C "$root" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/nul
 # archive_dir: this worktree's archive directory, created on demand.
 archive_dir() {
   local d
-  d="$(cd "$root" && ccm_state_dir)/handoffs"
-  mkdir -p "$d"
+  d="$(cd "$root" && ccm_state_dir)/handoffs" || return 1
+  mkdir -p "$d" 2>/dev/null && [ -d "$d" ] || return 1
   printf '%s' "$d"
 }
 
 # archive_file SRC: move SRC into the archive, print the new path, and prune
 # the archive to the newest ARCHIVE_KEEP files. The name's branch is SRC's
-# frontmatter branch, else the current branch, else "detached".
+# frontmatter branch, else the current branch, else "detached". Returns 1,
+# leaving SRC in place, when the move fails. Callers run it inside $(...),
+# where set -e does not apply, so every failure returns explicitly.
 archive_file() {
   local src=$1 dir branch stamp base dest n=1
-  dir=$(archive_dir)
-  branch=$(ccm_frontmatter_json "$src" | jq -r '.branch // empty')
+  dir=$(archive_dir) || return 1
+  branch=$(fm_value branch "$src")
   [ -n "$branch" ] || branch=$(current_branch)
   [ -n "$branch" ] || branch=detached
   branch=$(printf '%s' "$branch" | tr '/' '-' | tr -c 'A-Za-z0-9._-' '-')
@@ -87,10 +119,8 @@ archive_file() {
     n=$((n + 1))
     dest="$dir/$base-$n.md"
   done
-  mv -f "$src" "$dest"
-  # Names start with a UTC timestamp, so name order is age order.
-  # shellcheck disable=SC2012 # names are ours: no newlines or odd characters
-  ls -1 "$dir" | LC_ALL=C sort -r | tail -n +$((ARCHIVE_KEEP + 1)) | while IFS= read -r old; do
+  mv -f "$src" "$dest" 2>/dev/null || return 1
+  archive_names "$dir" | tail -n +$((ARCHIVE_KEEP + 1)) | while IFS= read -r old; do
     rm -f "$dir/$old"
   done
   printf '%s' "$dest"
@@ -129,7 +159,13 @@ cmd_prepare() {
   else
     exclude_added=$(add_exclude)
     if [ -f "$path" ]; then
-      archived=$(archive_file "$path" | jq -R .)
+      local dest
+      if ! dest=$(archive_file "$path"); then
+        jq -n --arg path "$path" \
+          '{error: "could not archive the existing HANDOFF.md, so it was left in place", path: $path}'
+        exit 1
+      fi
+      archived=$(jq -R . <<<"$dest")
     fi
   fi
 
@@ -205,19 +241,20 @@ file_mtime() { date -r "$1" +%s 2>/dev/null || stat -c %Y "$1" 2>/dev/null || st
 
 cmd_status() {
   [ $# -eq 0 ] || { echo "ccm-handoff: status takes no arguments" >&2; exit 4; }
-  local path tracked=false exists=false fm='{}' age=null next="" since=null
-  local cur_branch cur_head rec_head
+  local path tracked=false exists=false age=null next="" since=null
+  local cur_branch cur_head rec_branch="" rec_head="" purpose=""
   path=$(handoff_path)
   handoff_tracked && tracked=true
   cur_branch=$(current_branch)
   cur_head=$(current_head)
   if [ -f "$path" ]; then
     exists=true
-    fm=$(ccm_frontmatter_json "$path")
+    rec_branch=$(fm_value branch "$path")
+    rec_head=$(fm_value head "$path")
+    purpose=$(fm_value purpose "$path")
     age=$(($(date +%s) - $(file_mtime "$path")))
     [ "$age" -ge 0 ] || age=0
     next=$(next_step_line "$path")
-    rec_head=$(jq -r '.head // empty' <<<"$fm")
     if [ -n "$rec_head" ] && [ -n "$cur_head" ] &&
       git -C "$root" merge-base --is-ancestor "$rec_head" "$cur_head" 2>/dev/null; then
       since=$(git -C "$root" rev-list --count "$rec_head..$cur_head")
@@ -228,15 +265,16 @@ cmd_status() {
     --argjson tracked "$tracked" \
     --arg path "$path" \
     --argjson age "$age" \
-    --argjson fm "$fm" \
+    --arg rec_branch "$rec_branch" \
+    --arg rec_head "$rec_head" \
+    --arg purpose "$purpose" \
     --arg cur_branch "$cur_branch" \
     --arg cur_head "$cur_head" \
     --argjson since "$since" \
     --arg next "$next" '
     def nn: if . == "" then null else . end;
-    def clean: if . == null then null else gsub("[\u0000-\u0008\u000b-\u001f\u007f]"; "") | nn end;
-    ($fm.branch // null | clean) as $b
-    | ($fm.head // null | clean) as $h
+    ($rec_branch | nn) as $b
+    | ($rec_head | nn) as $h
     | {
         exists: $exists,
         tracked: $tracked,
@@ -244,7 +282,7 @@ cmd_status() {
         age_seconds: $age,
         branch: (if $exists then $b else null end),
         head: (if $exists then $h else null end),
-        purpose: (if $exists then ($fm.purpose // null | clean) else null end),
+        purpose: ($purpose | nn),
         current_branch: ($cur_branch | nn),
         current_head: ($cur_head | nn),
         branch_matches: ($exists and $b != null and $b == ($cur_branch | nn)),
@@ -269,17 +307,19 @@ cmd_pickup() {
       echo "ccm-handoff: no HANDOFF.md to pick up" >&2
       exit 1
     fi
-    cat "$path"
-    dest=$(archive_file "$path")
+    if ! dest=$(archive_file "$path"); then
+      echo "ccm-handoff: could not archive $path, so it was left in place" >&2
+      exit 1
+    fi
+    cat "$dest"
     printf '\nccm-handoff: archived to %s\n' "$dest"
     return
   fi
   branch=$(current_branch)
   dir="$(cd "$root" && git rev-parse --path-format=absolute --git-dir)/ccmagic/handoffs"
   if [ -n "$branch" ] && [ -d "$dir" ]; then
-    # shellcheck disable=SC2012 # names are ours: no newlines or odd characters
-    for f in $(ls -1 "$dir" | LC_ALL=C sort -r); do
-      [ "$(ccm_frontmatter_json "$dir/$f" | jq -r '.branch // empty')" = "$branch" ] || continue
+    for f in $(archive_names "$dir"); do
+      [ "$(fm_value branch "$dir/$f")" = "$branch" ] || continue
       cat "$dir/$f"
       printf '\nccm-handoff: from archive %s\n' "$dir/$f"
       return

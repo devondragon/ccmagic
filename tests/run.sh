@@ -7524,7 +7524,100 @@ skills_handoff_wired() {
   grep -qF '## Ruled out' "$f" || missing+=" ruled-out"
   grep -qF '## Next step' "$f" || missing+=" next-step"
   grep -qF '/clear' "$f" || missing+=" clear"
+  grep -qE '^argument-hint: "\[' <<<"$fm" || missing+=" unquoted-hint"
   check "${missing# }" ""
+}
+
+# Final review fixes.
+
+# A tracked handoff.md is the same file as HANDOFF.md on a case-insensitive
+# filesystem (macOS), so any case counts as tracked, on every platform.
+handoff_prepare_tracked_other_case() {
+  echo '# ours' >handoff.md && g add handoff.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .tracked),$(jqval .archived_previous)" "0,true,null"
+  check "$(git status --porcelain)" ""
+  check "$(cat handoff.md)" "# ours"
+}
+
+handoff_status_tracked_other_case() {
+  echo '# ours' >handoff.md && g add handoff.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .tracked)" "true"
+}
+
+# A move into the archive that fails must fail the command and leave the
+# handoff in place: never report an archive that does not exist.
+handoff_prepare_archive_failure_keeps_file() {
+  mkdir -p .git/ccmagic && : >.git/ccmagic/handoffs
+  write_handoff main
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC" 1
+  jqval .error | qgrep -F 'could not archive'
+  qgrep -F 'Run the tests' HANDOFF.md
+}
+
+handoff_pickup_archive_failure_keeps_file() {
+  mkdir -p .git/ccmagic && : >.git/ccmagic/handoffs
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 1
+  if qgrep -F 'archived to' <<<"$OUT"; then echo "    claims archived"; return 1; fi
+  qgrep -F 'Run the tests' HANDOFF.md
+}
+
+# Values written as null (detached HEAD, unborn repo) are absent.
+handoff_status_null_values() {
+  printf -- '---\nbranch: null\nhead: null\npurpose: null\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqc '[.branch, .head, .purpose, .commits_since]')" "[null,null,null,null]"
+}
+
+handoff_pickup_detached_archive_name() {
+  git checkout -q --detach
+  printf -- '---\nbranch: null\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" pickup
+  tail -n 1 <<<"$OUT" | qgrep -E -- '-detached\.md$'
+}
+
+handoff_hook_null_branch_text() {
+  git checkout -q --detach
+  printf -- '---\nbranch: null\nhead: null\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run_session_hook clear
+  if ctx | qgrep -F 'branch null'; then echo "    says branch null"; return 1; fi
+  if ctx | qgrep -F 'no longer contains'; then echo "    head line for a null head"; return 1; fi
+  ctx | qgrep -F "only if the user's first message continues that work"
+}
+
+# The -2 archive of a second is newer than the first one of that second.
+handoff_pickup_archived_same_second_order() {
+  local d
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: main\n---\nfirst\n' >"$d/20260101T000000Z-main.md"
+  printf -- '---\nbranch: main\n---\nsecond\n' >"$d/20260101T000000Z-main-2.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  qgrep -Fx second <<<"$OUT"
+}
+
+# purpose keeps a '#' (PR #42); frontmatter comment stripping must not apply.
+handoff_status_purpose_keeps_hash() {
+  printf -- '---\nbranch: main\npurpose: address review on PR #42\n---\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .purpose)" "address review on PR #42"
+}
+
+# The instruction line survives the length cap, whatever the file holds and
+# whatever the locale counts (bytes under LC_ALL=C).
+handoff_hook_instruction_survives_cap() {
+  local long_branch cjk
+  long_branch="feature/$(printf 'b%.0s' $(seq 1 180))"
+  git checkout -q -b "$long_branch"
+  cjk=$(printf '漢%.0s' $(seq 1 300))
+  printf -- '---\nbranch: other-%s\npurpose: %s\n---\n\n## Next step\n\n%s\n' "$long_branch" "$cjk" "$cjk" >|HANDOFF.md
+  LC_ALL=C run_session_hook startup
+  check "$RC" 0
+  jq -e . >/dev/null <<<"$OUT"
+  ctx | qgrep -F "only if the user's first message continues that work"
 }
 
 # ---- private names -----------------------------------------------------------

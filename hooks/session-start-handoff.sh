@@ -10,7 +10,9 @@
 # branch, and it is under 7 days old. Anything else (a new terminal, a branch
 # switch, an old file, a detached HEAD) only mentions it, so a session started
 # for other work does not consume it. A HEAD that moved on the same branch is
-# expected and only adds a line. Design: docs/handoff-design.md.
+# expected and only adds a line. The notice leads with the path and the
+# instruction, then the purpose, next step, and mismatch lines quoted from the
+# file. Design: docs/handoff-design.md.
 #
 # Never blocks and never fails a session start: any problem prints nothing.
 
@@ -44,27 +46,30 @@ notice=$(jq -r --arg source "$source" --argjson max_age "$MAX_AUTO_AGE" '
   (.age_seconds // 0) as $age
   | (.branch_matches and $age < $max_age and $source == "clear") as $auto
   | [
-      "ccmagic: a session handoff is waiting at \(.path), written \($age | age_words) ago.",
+      "ccmagic: a session handoff is waiting at \(.path | cap(300)), written \($age | age_words) ago.",
+      (if $auto then
+         "The user ran /clear to continue this work, so before acting on the user'"'"'s first message, invoke the ccmagic:handoff skill with the argument resume to load the handoff, then continue from its next step unless the user asks for something else."
+       else
+         "Mention this handoff to the user in one line. Invoke the ccmagic:handoff skill with the argument resume only if the user'"'"'s first message continues that work or asks to resume; otherwise leave the file alone."
+       end),
       (if .purpose then "Purpose (from the file): \(.purpose | cap(200))" else empty end),
       (if .next_step then "Next step (from the file): \(.next_step)" else empty end),
       (if .branch_matches then empty
        elif .branch == null then "The handoff records no branch."
-       else "It was written on branch \(.branch | cap(120)); the current branch is \(.current_branch // "a detached HEAD")."
+       else "It was written on branch \(.branch | cap(120)); the current branch is \(.current_branch // "a detached HEAD" | cap(120))."
        end),
       (if .branch_matches and (.head_matches | not) then
          (if .commits_since != null then
             "\(.commits_since) commit\(if .commits_since == 1 then "" else "s" end) were made on this branch since it was written."
           else "HEAD no longer contains the commit it was written at." end)
-       else empty end),
-      (if $auto then
-         "The user ran /clear to continue this work, so before acting on the user'"'"'s first message, invoke the ccmagic:handoff skill with the argument resume to load the handoff, then continue from its next step unless the user asks for something else."
-       else
-         "Mention this handoff to the user in one line. Invoke the ccmagic:handoff skill with the argument resume only if the user'"'"'s first message continues that work or asks to resume; otherwise leave the file alone."
-       end)
+       else empty end)
     ]
   | join("\n")
 ' <<<"$status" 2>/dev/null) || exit 0
 
+# The instruction is the second line and every field before it is capped, so
+# the cap only ever cuts the details after it. Under LC_ALL=C the cut counts
+# bytes and may split a character; jq replaces a broken one.
 notice=$(printf '%s' "$notice" | LC_ALL=C tr -d '\000-\011\013-\037\177')
 notice=${notice:0:$MAX_CHARS}
 

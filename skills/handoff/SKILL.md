@@ -3,7 +3,7 @@ name: handoff
 user-invocable: true
 allowed-tools: Read(*), Write(*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-handoff *), Bash(ccm-handoff *)
 description: Write HANDOFF.md so a fresh session (after /clear) continues this work, or load one with `resume`
-argument-hint: [purpose of the next session | resume]
+argument-hint: "[purpose of the next session | resume]"
 ---
 
 # Session Handoff
@@ -22,7 +22,7 @@ Compaction is a summary written when the context is fullest, and it tends to dro
 ## Write a handoff
 
 1. Run `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-handoff" prepare` as its own Bash call. It prints JSON with the path to write and the git, ticket, and PR facts. It also adds `/HANDOFF.md` to the clone's `.git/info/exclude`, so the file never shows in `git status` or reaches a commit, and it moves an earlier handoff that was never picked up into the archive (`archived_previous`).
-2. If `tracked` is `true`, stop. The repository tracks its own `HANDOFF.md`, so no handoff is written here; tell the user that, and that the file was left alone.
+2. If `prepare` exits non-zero, stop and show the user its `error`: an earlier `HANDOFF.md` could not be moved to the archive, so it was left in place and must not be overwritten. If `tracked` is `true`, stop. The repository tracks its own `HANDOFF.md`, so no handoff is written here; tell the user that, and that the file was left alone.
 3. Write the document to `path` with the Write tool, in the format below. Write from what this conversation already holds: do not re-read files or rerun commands to write it. `prepare` is the only tool call needed before the write.
 4. Tell the user, in a few lines: the path, the next step, and what to do now: run `/clear`, then send any message (for example "continue"); the new session loads the handoff and continues from the next step. If `archived_previous` is set, say where the earlier handoff went. You cannot run `/clear` yourself.
 
@@ -37,7 +37,7 @@ Compaction is a summary written when the context is fullest, and it tends to dro
 
 ### Format
 
-The frontmatter comes from `prepare`'s JSON (`ticket` and `pr` only when present; `purpose` is one line). The SessionStart hook reads `branch`, `head`, and `purpose` from it, and the first line under `## Next step`.
+The frontmatter comes from `prepare`'s JSON. Leave out any key whose value is `null` (`branch` on a detached HEAD, `head` in a repository with no commits, `ticket` and `pr` when there are none); never write the word `null`. `purpose` is one line. The SessionStart hook reads `branch`, `head`, and `purpose` from it, and the first line under `## Next step`.
 
 ```markdown
 ---

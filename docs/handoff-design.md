@@ -53,7 +53,7 @@ ccmagic had a `handoff` skill in v2. It ran with `context: fork`, so it ran in a
 - `HANDOFF.md` at the root of the current worktree. Each worktree has its own, which matches how ccmagic already works per worktree.
 - The first time `ccm-handoff` writes one, it adds `/HANDOFF.md` to the clone's `info/exclude` (the common git dir, so every worktree is covered), using the same append logic `ccm-base-sync` uses for `.ccmagic-ticket.md`. No `.gitignore` change in the consuming repo.
 - Archive: `$(ccm_state_dir)/handoffs/` (per-worktree git dir, `<git-dir>/ccmagic/handoffs/`), one file per handoff, named `<UTC timestamp>-<branch with / replaced by ->.md`. Keep the newest 20; delete older ones when archiving.
-- A `HANDOFF.md` that git tracks (in the index or in `HEAD`) is the project's own document, and the feature is off in that worktree (Claude's call; see Calls made). `prepare` reports `tracked: true` and writes nothing, the skill tells the user it cannot write a handoff there and why, and the hook stays silent. A fallback location was considered and rejected: it would add a path-resolution step to every subcommand for a rare case.
+- A `HANDOFF.md` that git tracks (in the index or in `HEAD`, in any letter case, since a tracked `handoff.md` is the same file on a case-insensitive filesystem) is the project's own document, and the feature is off in that worktree (Claude's call; see Calls made). `prepare` reports `tracked: true` and writes nothing, the skill tells the user it cannot write a handoff there and why, and the hook stays silent. A fallback location was considered and rejected: it would add a path-resolution step to every subcommand for a rare case.
 
 ### `bin/ccm-handoff`
 
