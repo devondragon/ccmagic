@@ -2,6 +2,7 @@
 # ccm-handoff: the files and facts behind /ccmagic:handoff (docs/handoff-design.md).
 #
 # Usage: ccm-handoff prepare [--offline]
+#        ccm-handoff status
 #
 #   prepare   Before the skill writes HANDOFF.md. Adds /HANDOFF.md to the
 #             clone's info/exclude (once), moves an existing untracked
@@ -13,6 +14,13 @@
 #             null), created_at. --offline is passed to ccm-context (no gh).
 #             When git tracks HANDOFF.md (index or HEAD), the file is the
 #             project's own: tracked is true and nothing is written.
+#   status    For the SessionStart hook. Writes nothing, no network. Prints
+#             JSON: exists, tracked, path, age_seconds (from the file's
+#             mtime), branch, head, purpose (the file's frontmatter, null when
+#             absent), current_branch, current_head, branch_matches,
+#             head_matches, commits_since (recorded head..HEAD when it is an
+#             ancestor, else null), next_step (first line under
+#             "## Next step", at most 300 characters).
 #
 # HANDOFF.md lives at the worktree root. Archived handoffs live in
 # <git-dir>/ccmagic/handoffs/ (per worktree), named
@@ -27,7 +35,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ARCHIVE_KEEP=20
 
-usage() { sed -n '2,24p' "$0"; }
+usage() { awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; }
 
 if ! root=$(git rev-parse --show-toplevel 2>/dev/null); then
   echo '{"error":"not a git repository"}'
@@ -173,10 +181,77 @@ cmd_prepare() {
     }'
 }
 
+# strip_controls: drop control characters other than tab from stdin.
+strip_controls() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
+
+# next_step FILE: the first non-empty line under "## Next step", before the
+# next "## " heading, without control characters, cut to 300 characters.
+next_step_line() {
+  awk '
+    /^## / { if (on) exit; if ($0 ~ /^## Next step[[:space:]]*$/) { on = 1; next } }
+    on && $0 !~ /^[[:space:]]*$/ { print; exit }
+  ' "$1" | tr -d '\n\r' | strip_controls | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | cut -c1-300
+}
+
+# file_mtime FILE: modification time in epoch seconds (GNU and BSD date).
+file_mtime() { date -r "$1" +%s 2>/dev/null || stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+
+cmd_status() {
+  [ $# -eq 0 ] || { echo "ccm-handoff: status takes no arguments" >&2; exit 4; }
+  local path tracked=false exists=false fm='{}' age=null next="" since=null
+  local cur_branch cur_head rec_head
+  path=$(handoff_path)
+  handoff_tracked && tracked=true
+  cur_branch=$(current_branch)
+  cur_head=$(current_head)
+  if [ -f "$path" ]; then
+    exists=true
+    fm=$(ccm_frontmatter_json "$path")
+    age=$(($(date +%s) - $(file_mtime "$path")))
+    [ "$age" -ge 0 ] || age=0
+    next=$(next_step_line "$path")
+    rec_head=$(jq -r '.head // empty' <<<"$fm")
+    if [ -n "$rec_head" ] && [ -n "$cur_head" ] &&
+      git -C "$root" merge-base --is-ancestor "$rec_head" "$cur_head" 2>/dev/null; then
+      since=$(git -C "$root" rev-list --count "$rec_head..$cur_head")
+    fi
+  fi
+  jq -n \
+    --argjson exists "$exists" \
+    --argjson tracked "$tracked" \
+    --arg path "$path" \
+    --argjson age "$age" \
+    --argjson fm "$fm" \
+    --arg cur_branch "$cur_branch" \
+    --arg cur_head "$cur_head" \
+    --argjson since "$since" \
+    --arg next "$next" '
+    def nn: if . == "" then null else . end;
+    def clean: if . == null then null else gsub("[\u0000-\u0008\u000b-\u001f\u007f]"; "") | nn end;
+    ($fm.branch // null | clean) as $b
+    | ($fm.head // null | clean) as $h
+    | {
+        exists: $exists,
+        tracked: $tracked,
+        path: $path,
+        age_seconds: $age,
+        branch: (if $exists then $b else null end),
+        head: (if $exists then $h else null end),
+        purpose: (if $exists then ($fm.purpose // null | clean) else null end),
+        current_branch: ($cur_branch | nn),
+        current_head: ($cur_head | nn),
+        branch_matches: ($exists and $b != null and $b == ($cur_branch | nn)),
+        head_matches: ($exists and $h != null and $h == ($cur_head | nn)),
+        commits_since: $since,
+        next_step: ($next | nn)
+      }'
+}
+
 sub=${1:-}
 [ $# -gt 0 ] && shift
 case $sub in
   prepare) cmd_prepare "$@" ;;
+  status) cmd_status "$@" ;;
   -h|--help) usage ;;
   *) echo "ccm-handoff: unknown subcommand '${sub}'" >&2; usage >&2; exit 4 ;;
 esac

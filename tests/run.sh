@@ -7236,6 +7236,86 @@ handoff_not_git() {
   check "$RC,$(jqval .error)" "3,not a git repository"
 }
 
+handoff_status_none() {
+  run "$BIN/ccm-handoff" status
+  check "$RC,$(jqval .exists),$(jqval .tracked),$(jqval .next_step)" "0,false,false,null"
+  check "$(jqval .current_branch)" "main"
+}
+
+handoff_status_fresh() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .exists),$(jqval .branch_matches),$(jqval .head_matches),$(jqval .commits_since)" "true,true,true,0"
+  check "$(jqval .next_step)|$(jqval .purpose)|$(jqval .branch)" "Run the tests|finish it|main"
+  check "$(jqval '.age_seconds < 60')" "true"
+}
+
+handoff_status_branch_mismatch() {
+  write_handoff other "$(git rev-parse HEAD)"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .branch_matches)" "false"
+}
+
+handoff_status_head_moved() {
+  write_handoff main "$(git rev-parse HEAD)"
+  g commit -q --allow-empty -m one && g commit -q --allow-empty -m two
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .head_matches),$(jqval .commits_since)" "false,2"
+}
+
+handoff_status_head_not_ancestor() {
+  git checkout -q -b side && g commit -q --allow-empty -m side
+  local side
+  side=$(git rev-parse HEAD)
+  git checkout -q main
+  write_handoff main "$side"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .head_matches),$(jqval .commits_since)" "false,null"
+}
+
+handoff_status_no_frontmatter() {
+  echo '# Notes' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$RC,$(jqval .exists),$(jqval .branch),$(jqval .branch_matches),$(jqval .next_step)" "0,true,null,false,null"
+}
+
+handoff_status_old() {
+  write_handoff main
+  touch -t 202601010000 HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqval '.age_seconds > 604800')" "true"
+}
+
+handoff_status_long_next_step() {
+  write_handoff main "" "$(printf 'x%.0s' $(seq 1 500))"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval '.next_step | length')" "300"
+}
+
+handoff_status_next_step_stops_at_heading() {
+  printf -- '---\nbranch: main\n---\n\n## Next step\n\n## Files\n\nsrc/a.sh\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .next_step)" "null"
+}
+
+handoff_status_control_chars() {
+  write_handoff main "" "$(printf 'Run \033[31mtests\033[0m')"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .next_step)" "Run [31mtests[0m"
+}
+
+handoff_status_tracked() {
+  echo '# ours' >HANDOFF.md && g add HANDOFF.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .tracked),$(jqval .exists)" "true,true"
+}
+
+handoff_status_writes_nothing() {
+  run "$BIN/ccm-handoff" status
+  check "$(grep -c HANDOFF .git/info/exclude 2>/dev/null || true)" "0"
+  check "$([ -d .git/ccmagic/handoffs ] && echo made || echo none)" "none"
+}
+
 # ---- private names -----------------------------------------------------------
 
 # ccmagic is public: no tracked or untracked file names a private service or
