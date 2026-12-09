@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# ccm-handoff: the files and facts behind /ccmagic:handoff (docs/handoff-design.md).
+#
+# Usage: ccm-handoff prepare [--offline]
+#
+#   prepare   Before the skill writes HANDOFF.md. Adds /HANDOFF.md to the
+#             clone's info/exclude (once), moves an existing untracked
+#             HANDOFF.md into the archive so the new one does not destroy it,
+#             and prints JSON: path, tracked, archived_previous, exclude_added,
+#             branch, head, head_subject, base_branch, status (porcelain
+#             lines, at most 50), status_truncated, diff_stat, recent_commits
+#             (last 5), ticket_id, tracker_hint, pr ({number, url, state} or
+#             null), created_at. --offline is passed to ccm-context (no gh).
+#             When git tracks HANDOFF.md (index or HEAD), the file is the
+#             project's own: tracked is true and nothing is written.
+#
+# HANDOFF.md lives at the worktree root. Archived handoffs live in
+# <git-dir>/ccmagic/handoffs/ (per worktree), named
+# <UTC %Y%m%dT%H%M%SZ>-<branch, / as ->.md, newest 20 kept.
+#
+# Exit codes: 0 ok, 3 not a git repository, 4 usage error.
+
+set -euo pipefail
+# shellcheck source=bin/ccm-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ccm-lib.sh"
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ARCHIVE_KEEP=20
+
+usage() { sed -n '2,24p' "$0"; }
+
+if ! root=$(git rev-parse --show-toplevel 2>/dev/null); then
+  echo '{"error":"not a git repository"}'
+  exit 3
+fi
+root=$(cd "$root" && pwd -P)
+
+# handoff_path: the absolute path of this worktree's HANDOFF.md.
+handoff_path() { printf '%s/HANDOFF.md' "$root"; }
+
+# handoff_tracked: exit 0 when git tracks HANDOFF.md in the index or in HEAD.
+handoff_tracked() {
+  [ -n "$(git -C "$root" ls-files -- HANDOFF.md)" ] && return 0
+  git -C "$root" cat-file -e HEAD:HANDOFF.md 2>/dev/null
+}
+
+current_branch() { git -C "$root" symbolic-ref -q --short HEAD 2>/dev/null || true; }
+current_head() { git -C "$root" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true; }
+
+# archive_dir: this worktree's archive directory, created on demand.
+archive_dir() {
+  local d
+  d="$(cd "$root" && ccm_state_dir)/handoffs"
+  mkdir -p "$d"
+  printf '%s' "$d"
+}
+
+# archive_file SRC: move SRC into the archive, print the new path, and prune
+# the archive to the newest ARCHIVE_KEEP files. The name's branch is SRC's
+# frontmatter branch, else the current branch, else "detached".
+archive_file() {
+  local src=$1 dir branch stamp base dest n=1
+  dir=$(archive_dir)
+  branch=$(ccm_frontmatter_json "$src" | jq -r '.branch // empty')
+  [ -n "$branch" ] || branch=$(current_branch)
+  [ -n "$branch" ] || branch=detached
+  branch=$(printf '%s' "$branch" | tr '/' '-' | tr -c 'A-Za-z0-9._-' '-')
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  base="$stamp-$branch"
+  dest="$dir/$base.md"
+  while [ -e "$dest" ]; do
+    n=$((n + 1))
+    dest="$dir/$base-$n.md"
+  done
+  mv -f "$src" "$dest"
+  # Names start with a UTC timestamp, so name order is age order.
+  # shellcheck disable=SC2012 # names are ours: no newlines or odd characters
+  ls -1 "$dir" | LC_ALL=C sort -r | tail -n +$((ARCHIVE_KEEP + 1)) | while IFS= read -r old; do
+    rm -f "$dir/$old"
+  done
+  printf '%s' "$dest"
+}
+
+# add_exclude: add /HANDOFF.md to the clone's info/exclude once. Prints true
+# when it added the entry, false otherwise.
+add_exclude() {
+  local exclude lead=""
+  exclude="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  if grep -qxF /HANDOFF.md "$exclude" 2>/dev/null; then
+    echo false
+    return
+  fi
+  # A last line with no newline would swallow the entry, so add one first.
+  if [ -s "$exclude" ] && [ -n "$(tail -c1 "$exclude" 2>/dev/null)" ]; then lead=$'\n'; fi
+  if { mkdir -p "$(dirname "$exclude")" && printf '%s/HANDOFF.md\n' "$lead" >>"$exclude"; } 2>/dev/null; then
+    echo true
+  else
+    echo false
+  fi
+}
+
+cmd_prepare() {
+  local offline=false path tracked=false archived=null exclude_added=false
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --offline) offline=true ;;
+      *) echo "ccm-handoff: unknown flag $1" >&2; exit 4 ;;
+    esac
+    shift
+  done
+  path=$(handoff_path)
+  if handoff_tracked; then
+    tracked=true
+  else
+    exclude_added=$(add_exclude)
+    if [ -f "$path" ]; then
+      archived=$(archive_file "$path" | jq -R .)
+    fi
+  fi
+
+  local branch head head_subject status_lines status_count diff_stat commits ctx
+  branch=$(current_branch)
+  head=$(current_head)
+  head_subject=""
+  commits='[]'
+  diff_stat=""
+  if [ -n "$head" ]; then
+    head_subject=$(git -C "$root" log -1 --format=%s HEAD)
+    commits=$(git -C "$root" log -5 --format='%h %s' HEAD | jq -R . | jq -s .)
+    diff_stat=$(git -C "$root" diff --stat HEAD 2>/dev/null | tail -n 1 | sed -E 's/^[[:space:]]+//')
+  fi
+  status_lines=$(git -C "$root" status --porcelain 2>/dev/null || true)
+  status_count=0
+  [ -z "$status_lines" ] || status_count=$(printf '%s\n' "$status_lines" | wc -l | tr -d ' ')
+
+  local ctx_args=()
+  [ "$offline" = true ] && ctx_args+=(--offline)
+  ctx=$(cd "$root" && "$here/ccm-context" ${ctx_args[@]+"${ctx_args[@]}"} 2>/dev/null) || ctx='{}'
+  jq -e . >/dev/null 2>&1 <<<"$ctx" || ctx='{}'
+
+  jq -n \
+    --arg path "$path" \
+    --argjson tracked "$tracked" \
+    --argjson archived "$archived" \
+    --argjson exclude_added "$exclude_added" \
+    --arg branch "$branch" \
+    --arg head "$head" \
+    --arg head_subject "$head_subject" \
+    --arg status "$status_lines" \
+    --argjson status_count "$status_count" \
+    --arg diff_stat "$diff_stat" \
+    --argjson commits "$commits" \
+    --argjson ctx "$ctx" \
+    --arg created_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    def nn: if . == "" then null else . end;
+    {
+      path: $path,
+      tracked: $tracked,
+      archived_previous: $archived,
+      exclude_added: $exclude_added,
+      branch: ($branch | nn),
+      head: ($head | nn),
+      head_subject: ($head_subject | nn),
+      base_branch: ($ctx.base_branch // null),
+      status: (if $status == "" then [] else ($status | split("\n") | .[:50]) end),
+      status_truncated: ($status_count > 50),
+      diff_stat: ($diff_stat | nn),
+      recent_commits: $commits,
+      ticket_id: ($ctx.ticket_id // null),
+      tracker_hint: ($ctx.tracker_hint // null),
+      pr: (if ($ctx.pr | type) == "object" then {number: $ctx.pr.number, url: $ctx.pr.url, state: $ctx.pr.state} else null end),
+      created_at: $created_at
+    }'
+}
+
+sub=${1:-}
+[ $# -gt 0 ] && shift
+case $sub in
+  prepare) cmd_prepare "$@" ;;
+  -h|--help) usage ;;
+  *) echo "ccm-handoff: unknown subcommand '${sub}'" >&2; usage >&2; exit 4 ;;
+esac

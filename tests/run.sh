@@ -7127,6 +7127,115 @@ skills_extension_anchors_match_docs() {
   check "$in_skills" "$in_docs"
 }
 
+# ---- ccm-handoff -------------------------------------------------------------
+
+# write_handoff BRANCH [HEAD] [NEXT_STEP]: write an untracked HANDOFF.md with
+# frontmatter and a Next step section.
+write_handoff() {
+  printf -- '---\ncreated_at: 2026-12-09T00:00:00Z\nbranch: %s\nhead: %s\npurpose: finish it\n---\n\n# Handoff\n\n## Goal\n\nShip it.\n\n## Next step\n\n%s\n' \
+    "$1" "${2:-}" "${3:-Run the tests}" >|HANDOFF.md
+}
+
+handoff_prepare_fields() {
+  git checkout -q -b feature/ENG-1-x
+  echo x >a.txt && g add a.txt && g commit -qm "add a"
+  echo y >>a.txt
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC" 0
+  check "$(jqval .path)" "$(pwd -P)/HANDOFF.md"
+  check "$(jqval .tracked),$(jqval .branch),$(jqval .ticket_id)" "false,feature/ENG-1-x,ENG-1"
+  check "$(jqval '.status | length'),$(jqval '.recent_commits | length <= 5')" "1,true"
+  check "$(jqval .head)" "$(git rev-parse HEAD)"
+  check "$(jqval .head_subject)" "add a"
+  jqval .created_at | qgrep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$'
+}
+
+handoff_prepare_exclude_once() {
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .exclude_added)" "true"
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .exclude_added)" "false"
+  check "$(grep -cxF /HANDOFF.md .git/info/exclude)" "1"
+}
+
+handoff_prepare_exclude_no_trailing_newline() {
+  printf 'foo' >|.git/info/exclude
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(cat .git/info/exclude)" $'foo\n/HANDOFF.md'
+}
+
+handoff_prepare_archives_previous() {
+  write_handoff main
+  run "$BIN/ccm-handoff" prepare --offline
+  local a
+  a=$(jqval .archived_previous)
+  check "$([ -e HANDOFF.md ] && echo present || echo gone)" "gone"
+  case $a in "$(pwd -P)/.git/ccmagic/handoffs/"*-main.md) ;; *) echo "    bad archive path: $a"; return 1 ;; esac
+  qgrep -F 'Run the tests' "$a"
+}
+
+handoff_prepare_tracked() {
+  echo '# ours' >HANDOFF.md && g add HANDOFF.md && g commit -qm handoff
+  : >|.git/info/exclude
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC" 0
+  check "$(jqval .tracked),$(jqval .exclude_added),$(jqval .archived_previous)" "true,false,null"
+  check "$(cat .git/info/exclude)" ""
+  check "$(cat HANDOFF.md)" "# ours"
+}
+
+handoff_prepare_tracked_in_index() {
+  echo '# staged' >HANDOFF.md && git add HANDOFF.md
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .tracked)" "true"
+  check "$(cat HANDOFF.md)" "# staged"
+}
+
+handoff_prepare_detached() {
+  git checkout -q --detach
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .branch)" "0,null"
+}
+
+handoff_prepare_unborn() {
+  mkdir "$T/fresh" && cd "$T/fresh" && git init -q -b main
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .head),$(jqc .recent_commits),$(jqval .exclude_added)" "0,null,[],true"
+}
+
+handoff_prepare_subdir() {
+  mkdir -p a/b && cd a/b
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .path)" "$(cd ../.. && pwd -P)/HANDOFF.md"
+}
+
+handoff_prepare_worktree() {
+  git worktree add -q ../wt -b wt
+  cd ../wt
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .path)" "$(pwd -P)/HANDOFF.md"
+  check "$(grep -cxF /HANDOFF.md "$T/repo/.git/info/exclude")" "1"
+}
+
+handoff_prepare_pr() {
+  git checkout -q -b feature/ENG-1-x
+  pr_open
+  run "$BIN/ccm-handoff" prepare
+  check "$(jqval .pr.number),$(jqval .pr.state)" "7,OPEN"
+  jqval .pr.url | qgrep -E '/pull/7$'
+}
+
+handoff_unknown_subcommand() {
+  run "$BIN/ccm-handoff" frobnicate
+  check "$RC" 4
+}
+
+handoff_not_git() {
+  mkdir "$T/plain" && cd "$T/plain"
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .error)" "3,not a git repository"
+}
+
 # ---- private names -----------------------------------------------------------
 
 # ccmagic is public: no tracked or untracked file names a private service or
@@ -7143,7 +7252,7 @@ skills_no_private_names() {
 MIRRORS=$(mktemp -d)
 trap 'rm -rf "$MIRRORS"' EXIT
 
-for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync)_'); do
+for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync|handoff)_'); do
   t "$fn" "$fn"
 done
 
