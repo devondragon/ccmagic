@@ -1,7 +1,7 @@
 # Session handoff design
 
 **Date:** 2026-12-09
-**Status:** Draft, pending approval
+**Status:** Approved, implemented in 4.1.0
 **Target version:** 4.1.0
 
 ## Intent
@@ -135,7 +135,7 @@ New sections in `tests/run.sh`:
 - `ccm-handoff prepare` and `status` with a tracked `HANDOFF.md`: `prepare` writes nothing, `status` reports `tracked: true`, the hook is silent.
 - `session-start-handoff.sh`: silent for `resume`, `compact`, and no file; automatic-pickup notice for `clear` on the same branch under 7 days; mention-only notice for `startup`, for `clear` after a branch switch, and for `clear` with a handoff 7 days old; both notices name the skill, not the script; mismatch line; output stays valid JSON with hostile frontmatter (quotes, newlines, control characters); output under the length cap.
 
-`shellcheck -x` covers the new script and hook (add them to the CI invocation and the command in `.claude/CLAUDE.md`).
+`shellcheck -x` covers the new script and hook: the existing `bin/ccm-*` and `hooks/*.sh` globs in CI and in `.claude/CLAUDE.md` already include them.
 
 ### Documentation
 

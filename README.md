@@ -38,7 +38,7 @@ claude --plugin-dir .claude/plugins/ccmagic
 
 ## What ships in v3
 
-27 skills organized by purpose:
+28 skills organized by purpose:
 
 ### Tracker workflow
 
@@ -108,6 +108,7 @@ All four auto-detect the tracker (Linear MCP → GitHub CLI → Atlassian/JIRA M
 | `/ccmagic:doctor` | Diagnose setup, tracker availability, hook installation, branch convention |
 | `/ccmagic:settings` | Configure tracker, QA workflow, ticket-ID regex |
 | `/ccmagic:help [skill-name]` | Skill reference |
+| `/ccmagic:handoff [purpose \| resume]` | Write `HANDOFF.md` so a fresh session continues the work after `/clear`, or load one with `resume` |
 
 ## Typical workflows
 
@@ -144,6 +145,28 @@ See [Autonomous mode](#autonomous-mode) for how it decides between merge and par
 /ccmagic:validate    # Lint, types, tests, build
 /ccmagic:review      # Adaptive code review
 ```
+
+### Handing off to a fresh session
+
+Compaction replaces a long conversation with a summary written when the context is fullest, and it tends to lose the reasons behind decisions, the approaches that already failed, exact values, and which questions are still open. A handoff is the alternative: at a stopping point, have the session write those down, clear the context, and let the next session start from the document.
+
+```
+/ccmagic:handoff finish the validation and open the PR   # purpose is optional
+/clear
+continue                                                  # any message
+```
+
+What happens at each step:
+
+- `/ccmagic:handoff` writes `HANDOFF.md` at the root of the current worktree from the conversation, with the branch, commit, uncommitted files, recent commits, ticket, and PR filled in by `ccm-handoff prepare`. The document has fixed sections: goal, current state, decisions and their reasons, approaches ruled out, constraints, open questions, files, verify commands, git and ticket, and one next step. It runs in the main conversation, on the session's model, because the conversation is what it records.
+- The file never reaches a commit: the first handoff adds `/HANDOFF.md` to the clone's `.git/info/exclude`. The repository's `.gitignore` is not touched.
+- After `/clear`, a SessionStart hook tells the new session the handoff is there. When the handoff was written on the current branch less than 7 days ago, the session loads it (through `/ccmagic:handoff resume`) before acting on your first message and continues from its next step, unless your message asks for something else.
+- In every other case the session only mentions the handoff in one line and loads it if your first message continues that work or asks to resume. That covers a new terminal (`claude` started fresh), a `/clear` after switching branches, a detached HEAD, and a handoff 7 days old or older. Commits made on the same branch since the handoff don't stop the automatic load; the notice says how many there are.
+- Loading a handoff moves it to `.git/ccmagic/handoffs/` (per worktree; the newest 20 are kept), so a later session is not handed it again. Writing a new handoff over one that was never loaded archives the old one first.
+- `/ccmagic:handoff resume` loads the handoff by hand, for a session where the hook did not run. When there is no `HANDOFF.md`, it falls back to the newest archived handoff for the current branch, without moving it, so a handoff that was loaded and then lost (another `/clear`, a crash) can be recovered.
+- A repository that commits its own `HANDOFF.md` gets no handoff: the skill says so and leaves the file alone, and the hook stays silent.
+
+Nothing about compaction changes. `/compact` and auto-compaction work as before, and remain the fallback when a session fills up before you hand off. The design and the reasons behind these rules are in `docs/handoff-design.md`.
 
 ### Onboarding ccmagic to a brownfield project
 
@@ -311,6 +334,7 @@ Rules that have one right answer are enforced in code, not left to the skill tex
 | `ccm-baseline-check` | Does an OpenSpec baseline hold up: every spec requirement and scenario has its line in `docs/openspec-baseline.md`, every `path:line` citation resolves, every cited test exists, names are unique and free of characters a ticket generator would rewrite, no em or en dash, and nothing outside `openspec/` and the evidence file changed since the merge base with the default branch; `--stale` adds each citation whose lines a commit after the baseline commit touched. Used by `/ccmagic:spec-baseline` |
 | `ccm-spec-delta` | A plain ticket's spec delta: `applies` (does the base have specs), `name` (the change name from the ticket and title, free of collisions), `collision` (requirements an active change also names), `check` (the folder before the archive: only `proposal.md` and existing capabilities' delta specs, names that exist, no dash or email address), `scope` (the branch after the archive, by its file rules, plus a replay of `openspec archive` on the merge base that the main specs must match byte for byte), `reopen` (undo the archive for a fix pass), and `record` (the `spec_delta` a run record carries: the one archive folder a PR head adds against the base, whichever run made it) |
 | `ccm-openspec-check` | Do the change folders a `/ccmagic:propose` run wrote meet strict OpenSpec and ccmagic's `tasks.md` format: only the new folders changed, each name is lower-case kebab-case and new (no active change or archive folder of that name), `proposal.md`, `tasks.md`, and `.openspec.yaml` exist with only known keys, `tasks.md` parses with every box empty and at most three sections, a delta for a capability with no spec has `## Purpose`, every MODIFIED, REMOVED, and RENAMED FROM name is in the current spec, and no em or en dash or written email address |
+| `ccm-handoff` | The files and facts behind `/ccmagic:handoff`. `prepare`: adds `/HANDOFF.md` to `info/exclude`, archives an earlier handoff that was never loaded, and prints the path plus the branch, commit, uncommitted files, recent commits, ticket, and PR; `tracked: true` (and nothing written) when the repository tracks its own `HANDOFF.md`. `status`: for the SessionStart hook, whether a handoff exists, its age, and whether its branch and commit still match, without writing anything. `pickup`: prints the handoff and moves it to `.git/ccmagic/handoffs/` (newest 20 kept); `pickup --archived` prints the newest archived handoff for the current branch and moves nothing. `pickup` prints the document rather than JSON, and exits 1 when there is none |
 | `ccm-pr-reply` | Reply to a review thread with a disposition (`fixed --commit`, `declined`, `answered`, `deferred --ticket`); appends the marker, refuses an unpushed fix commit, and resolves the thread for `fixed` |
 
 **Hooks** (`hooks/hooks.json`):
@@ -328,6 +352,7 @@ Rules that have one right answer are enforced in code, not left to the skill tex
 - `PreToolUse` finish guard (`hooks/pre-tool-use-finish-guard.sh`, on `Agent` and `Task` calls): a call that starts the `ccmagic:auto-finish` step is denied unless `ccm-finish-guard` passes on the `steps:` section of its grounding block, so an `/auto-ticket` run whose latest validate returned `needs-human` can't merge or hand off. The denial tells the orchestrator to park. Every other call passes untouched.
 - `SubagentStop` handshake check (`hooks/subagent-stop-handshake.sh`): a `ccmagic:auto-*` step agent whose final message doesn't end with a valid status handshake is sent back once to add it. The send-back message also covers the `SubagentHandback` tool: its message must carry the full report ending with the handshake. Its handshake validation lives in `hooks/lib-handshake.sh`, which `ccm-post-review` shares.
 - `SubagentStop` orchestrator check (`hooks/subagent-stop-orchestrator.sh`): the forked `/auto-ticket` orchestrator is sent back once when it ran no step agent at all and still edited files, committed, pushed, opened a PR, or merged itself, and ended without a run summary or the prompt-relay final-message block. It is told to continue from Step 0, or to park when it already merged. Every other subagent passes untouched.
+- `SessionStart` handoff notice (`hooks/session-start-handoff.sh`, on `startup` and `clear`): when the worktree has an untracked `HANDOFF.md`, it adds a short notice to the new session (path, age, purpose, next step, and a line when the branch differs or commits were made since) and points it at `/ccmagic:handoff resume`. After `/clear`, on the same branch, with a handoff under 7 days old, the session loads it before acting on the first message; otherwise it only mentions it. It prints nothing when there is no handoff, and never blocks or fails a session start.
 - `PostToolUse` commit-format check (`hooks/post-tool-use-commit.sh`): warns when a commit subject doesn't match the conventional-commit format in `.claude/CLAUDE.md`. It never rejects, so it's safe on repos with non-conventional history.
 
 Tests: `tests/run.sh` (plain bash, with a `gh` stub fed recorded API output). CI runs it and shellcheck on every PR.
