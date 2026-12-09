@@ -7508,6 +7508,25 @@ handoff_hooks_json_registered() {
     'bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start-handoff.sh"'
 }
 
+# /ccmagic:handoff runs in the main conversation (no fork: a subagent cannot
+# see the conversation it summarizes, which broke the v2 skill), on the
+# session's model, and grants ccm-handoff by path and by bare name.
+# shellcheck disable=SC2016 # literal ${CLAUDE_PLUGIN_ROOT} and backticks being matched
+skills_handoff_wired() {
+  local f="$ROOT/skills/handoff/SKILL.md" fm missing=''
+  [ -f "$f" ] || { echo "    no skills/handoff/SKILL.md"; return 1; }
+  fm=$(awk 'NR == 1 { next } /^---$/ { exit } { print }' "$f")
+  grep -qE '^context:' <<<"$fm" && missing+=" has-context"
+  grep -qE '^model:' <<<"$fm" && missing+=" has-model"
+  grep -qF 'Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-handoff *)' <<<"$fm" || missing+=" path-grant"
+  grep -qF 'Bash(ccm-handoff *)' <<<"$fm" || missing+=" bare-grant"
+  grep -qF 'pickup --archived' "$f" || missing+=" archived"
+  grep -qF '## Ruled out' "$f" || missing+=" ruled-out"
+  grep -qF '## Next step' "$f" || missing+=" next-step"
+  grep -qF '/clear' "$f" || missing+=" clear"
+  check "${missing# }" ""
+}
+
 # ---- private names -----------------------------------------------------------
 
 # ccmagic is public: no tracked or untracked file names a private service or
