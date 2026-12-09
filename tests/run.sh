@@ -4327,12 +4327,12 @@ skills_auto_visual_wired() {
 # docs/cyrus-deployment.md lists the bare-name rules a harness without plain
 # Bash must grant; tests/relay-smoke.sh --narrow-bash grants every bin/ccm-*.
 # The scripts only the standalone skills run (spec-baseline, propose,
-# spec-polish) need no rule there.
+# spec-polish, handoff) need no rule there.
 skills_harness_rules_list_every_script() {
   local script name missing=
   for script in "$BIN"/ccm-*; do
     name=$(basename "$script")
-    case $name in ccm-lib.sh|ccm-baseline-check|ccm-openspec-check) continue ;; esac
+    case $name in ccm-lib.sh|ccm-baseline-check|ccm-openspec-check|ccm-handoff) continue ;; esac
     grep -qF "\"Bash($name *)\"" "$ROOT/docs/cyrus-deployment.md" || missing+=" $name"
   done
   check "${missing# }" ""
@@ -7398,6 +7398,114 @@ handoff_pickup_archived_none() {
   run "$BIN/ccm-handoff" pickup --archived
   check "$RC" 1
   qgrep -F 'no archived handoff for this branch' "$T/stderr"
+}
+
+# run_session_hook SOURCE [CWD]: run the SessionStart handoff hook.
+run_session_hook() {
+  OUT=$(jq -n --arg s "$1" --arg cwd "${2:-$PWD}" '{hook_event_name: "SessionStart", source: $s, cwd: $cwd}' |
+    ${HOOK_BASH:-bash} "$HOOKS/session-start-handoff.sh" 2>"$T/stderr") && RC=0 || RC=$?
+}
+ctx() { jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT"; }
+
+handoff_hook_silent_no_file() {
+  run_session_hook clear
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_silent_resume_compact() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook resume
+  check "$RC|$OUT" "0|"
+  run_session_hook compact
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_clear_auto() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook clear
+  check "$RC" 0
+  check "$(jqval .hookSpecificOutput.hookEventName)" "SessionStart"
+  ctx | qgrep -F 'ccmagic:handoff'
+  ctx | qgrep -F 'resume'
+  ctx | qgrep -F "before acting on the user's first message"
+  ctx | qgrep -F 'Run the tests'
+  ctx | qgrep -F 'finish it'
+  ctx | qgrep -F 'HANDOFF.md'
+  if ctx | qgrep -F 'ccm-handoff pickup'; then echo "    names the script"; return 1; fi
+}
+
+handoff_hook_startup_mention() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook startup
+  ctx | qgrep -F "only if the user's first message continues that work"
+  ctx | qgrep -F 'ccmagic:handoff'
+  if ctx | qgrep -F "before acting on the user's first message"; then echo "    auto wording"; return 1; fi
+}
+
+handoff_hook_clear_branch_switch() {
+  write_handoff other "$(git rev-parse HEAD)"
+  run_session_hook clear
+  ctx | qgrep -F "only if the user's first message continues that work"
+  ctx | qgrep -F 'other'
+}
+
+handoff_hook_clear_old() {
+  write_handoff main "$(git rev-parse HEAD)"
+  touch -t 202601010000 HANDOFF.md
+  run_session_hook clear
+  ctx | qgrep -F "only if the user's first message continues that work"
+  ctx | qgrep -E '[0-9]+ days'
+}
+
+handoff_hook_head_moved() {
+  write_handoff main "$(git rev-parse HEAD)"
+  g commit -q --allow-empty -m one && g commit -q --allow-empty -m two
+  run_session_hook clear
+  ctx | qgrep -F "before acting on the user's first message"
+  ctx | qgrep -F '2 commits'
+}
+
+handoff_hook_detached() {
+  write_handoff main "$(git rev-parse HEAD)"
+  git checkout -q --detach
+  run_session_hook clear
+  ctx | qgrep -F "only if the user's first message continues that work"
+}
+
+handoff_hook_tracked_silent() {
+  write_handoff main && g add HANDOFF.md && g commit -qm handoff
+  run_session_hook clear
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_hostile() {
+  local long
+  long=$(printf 'y%.0s' $(seq 1 2000))
+  printf -- '---\nbranch: main\npurpose: "a \\"quoted\\" value \033[31m}"\n---\n\n## Next step\n\n%s\n' "$long" >|HANDOFF.md
+  run_session_hook clear
+  check "$RC" 0
+  jq -e . >/dev/null <<<"$OUT"
+  check "$(ctx | wc -c | awk '$1 < 1500 { print "short" }')" "short"
+  check "$(ctx | LC_ALL=C tr -d '\n\040-\377' | wc -c | tr -d ' ')" "0"
+}
+
+handoff_hook_not_git() {
+  mkdir "$T/plain"
+  run_session_hook clear "$T/plain"
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_subdir_cwd() {
+  write_handoff main "$(git rev-parse HEAD)"
+  mkdir -p a/b
+  run_session_hook clear "$PWD/a/b"
+  ctx | qgrep -F "before acting on the user's first message"
+}
+
+# shellcheck disable=SC2016 # the literal ${CLAUDE_PLUGIN_ROOT} in hooks.json
+handoff_hooks_json_registered() {
+  check "$(jq -r '.hooks.SessionStart[] | select(.matcher == "startup|clear") | .hooks[].command' "$ROOT/hooks/hooks.json")" \
+    'bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start-handoff.sh"'
 }
 
 # ---- private names -----------------------------------------------------------
