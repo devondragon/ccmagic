@@ -3,6 +3,7 @@
 #
 # Usage: ccm-handoff prepare [--offline]
 #        ccm-handoff status
+#        ccm-handoff pickup [--archived]
 #
 #   prepare   Before the skill writes HANDOFF.md. Adds /HANDOFF.md to the
 #             clone's info/exclude (once), moves an existing untracked
@@ -21,6 +22,12 @@
 #             head_matches, commits_since (recorded head..HEAD when it is an
 #             ancestor, else null), next_step (first line under
 #             "## Next step", at most 300 characters).
+#   pickup    For the next session. Prints the untracked HANDOFF.md verbatim,
+#             then "ccm-handoff: archived to <path>", and moves it into the
+#             archive. Exits 1 when there is none.
+#             --archived prints the newest archived handoff whose frontmatter
+#             branch is the current branch, then "ccm-handoff: from archive
+#             <path>", and moves nothing. Exits 1 when there is none.
 #
 # HANDOFF.md lives at the worktree root. Archived handoffs live in
 # <git-dir>/ccmagic/handoffs/ (per worktree), named
@@ -247,11 +254,47 @@ cmd_status() {
       }'
 }
 
+cmd_pickup() {
+  local archived=false path dest dir branch f
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --archived) archived=true ;;
+      *) echo "ccm-handoff: unknown flag $1" >&2; exit 4 ;;
+    esac
+    shift
+  done
+  if [ "$archived" = false ]; then
+    path=$(handoff_path)
+    if handoff_tracked || [ ! -f "$path" ]; then
+      echo "ccm-handoff: no HANDOFF.md to pick up" >&2
+      exit 1
+    fi
+    cat "$path"
+    dest=$(archive_file "$path")
+    printf '\nccm-handoff: archived to %s\n' "$dest"
+    return
+  fi
+  branch=$(current_branch)
+  dir="$(cd "$root" && git rev-parse --path-format=absolute --git-dir)/ccmagic/handoffs"
+  if [ -n "$branch" ] && [ -d "$dir" ]; then
+    # shellcheck disable=SC2012 # names are ours: no newlines or odd characters
+    for f in $(ls -1 "$dir" | LC_ALL=C sort -r); do
+      [ "$(ccm_frontmatter_json "$dir/$f" | jq -r '.branch // empty')" = "$branch" ] || continue
+      cat "$dir/$f"
+      printf '\nccm-handoff: from archive %s\n' "$dir/$f"
+      return
+    done
+  fi
+  echo "ccm-handoff: no archived handoff for this branch" >&2
+  exit 1
+}
+
 sub=${1:-}
 [ $# -gt 0 ] && shift
 case $sub in
   prepare) cmd_prepare "$@" ;;
   status) cmd_status "$@" ;;
+  pickup) cmd_pickup "$@" ;;
   -h|--help) usage ;;
   *) echo "ccm-handoff: unknown subcommand '${sub}'" >&2; usage >&2; exit 4 ;;
 esac

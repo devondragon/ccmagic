@@ -7316,6 +7316,90 @@ handoff_status_writes_nothing() {
   check "$([ -d .git/ccmagic/handoffs ] && echo made || echo none)" "none"
 }
 
+# archive_dir_make: create .git/ccmagic/handoffs and print it.
+archive_dir_make() { mkdir -p .git/ccmagic/handoffs && printf '%s' .git/ccmagic/handoffs; }
+
+# utc_stamp EPOCH: the archive timestamp for EPOCH (GNU and BSD date).
+utc_stamp() { date -u -d "@$1" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -r "$1" +%Y%m%dT%H%M%SZ; }
+
+handoff_pickup_moves() {
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 0
+  check "$(head -n 1 <<<"$OUT")" "---"
+  tail -n 1 <<<"$OUT" | qgrep -E '^ccm-handoff: archived to .*/\.git/ccmagic/handoffs/[0-9]{8}T[0-9]{6}Z-main\.md$'
+  qgrep -F 'Run the tests' <<<"$OUT"
+  check "$([ -e HANDOFF.md ] && echo present || echo gone)" "gone"
+  qgrep -F 'Run the tests' .git/ccmagic/handoffs/*-main.md
+}
+
+handoff_pickup_none() {
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 1
+  qgrep -F 'no HANDOFF.md to pick up' "$T/stderr"
+}
+
+handoff_pickup_tracked() {
+  echo '# ours' >HANDOFF.md && g add HANDOFF.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" pickup
+  check "$RC,$(cat HANDOFF.md)" "1,# ours"
+}
+
+handoff_pickup_prunes() {
+  local d i
+  d=$(archive_dir_make)
+  for i in $(seq -w 0 19); do echo old >"$d/20260101T0000${i}Z-main.md"; done
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$(find "$d" -type f | wc -l | tr -d ' ')" "20"
+  check "$([ -e "$d/20260101T000000Z-main.md" ] && echo kept || echo pruned)" "pruned"
+  check "$([ -e "$d/20260101T000001Z-main.md" ] && echo kept || echo pruned)" "kept"
+}
+
+handoff_pickup_same_second() {
+  local d now
+  d=$(archive_dir_make)
+  now=$(date +%s)
+  for s in "$now" $((now + 1)) $((now + 2)); do echo earlier >"$d/$(utc_stamp "$s")-main.md"; done
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 0
+  check "$(find "$d" -name '*-main-2.md' | wc -l | tr -d ' ')" "1"
+  check "$(find "$d" -type f | wc -l | tr -d ' ')" "4"
+}
+
+handoff_pickup_archived() {
+  local d
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: main\n---\nolder\n' >"$d/20260101T000000Z-main.md"
+  printf -- '---\nbranch: main\n---\nnewer\n' >"$d/20260102T000000Z-main.md"
+  printf -- '---\nbranch: other\n---\nwrong\n' >"$d/20260103T000000Z-other.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  check "$RC" 0
+  qgrep -Fx newer <<<"$OUT"
+  tail -n 1 <<<"$OUT" | qgrep -E '^ccm-handoff: from archive .*/20260102T000000Z-main\.md$'
+  check "$(find "$d" -type f | wc -l | tr -d ' ')" "3"
+}
+
+handoff_pickup_archived_slash_branch() {
+  local d
+  git checkout -q -b feature/ENG-1-x
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: feature/ENG-1-x\n---\nmine\n' >"$d/20260101T000000Z-feature-ENG-1-x.md"
+  printf -- '---\nbranch: feature-ENG-1-x\n---\nlookalike\n' >"$d/20260102T000000Z-feature-ENG-1-x.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  qgrep -Fx mine <<<"$OUT"
+}
+
+handoff_pickup_archived_none() {
+  local d
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: other\n---\nwrong\n' >"$d/20260103T000000Z-other.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  check "$RC" 1
+  qgrep -F 'no archived handoff for this branch' "$T/stderr"
+}
+
 # ---- private names -----------------------------------------------------------
 
 # ccmagic is public: no tracked or untracked file names a private service or
