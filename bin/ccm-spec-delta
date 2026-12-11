@@ -559,7 +559,15 @@ fi
 while IFS= read -r cap; do
   main=openspec/specs/$cap/spec.md
   side_cat "$main" "$scratch/side.md" || fail delta-not-applied "$main is missing on the branch" "$main"
-  cmp -s "$replay/$main" "$scratch/side.md" ||
-    fail delta-not-applied "$main on the branch is not the result of archiving $A$F on the merge base's specs; restore it with reopen and archive again" "$main"
+  cmp -s "$replay/$main" "$scratch/side.md" && continue
+  # A new capability whose delta has no Purpose: openspec archive writes a
+  # placeholder Purpose, so a spec whose Purpose was written after the archive
+  # never matches the replay. Say how to fix it, since the requirements may match.
+  delta_spec=$A$F/specs/$cap/spec.md
+  if grep -qx "$cap" "$scratch/created" && side_cat "$delta_spec" "$scratch/delta-cap.md" &&
+    ! grep -q '^## Purpose[[:space:]]*$' "$scratch/delta-cap.md" && grep -q '^## Purpose[[:space:]]*$' "$scratch/side.md"; then
+    fail delta-not-applied "$main creates capability $cap, and its delta $delta_spec has no ## Purpose section, so openspec archive writes a placeholder Purpose and the spec on the branch, whose Purpose was written after the archive, does not match; copy the ## Purpose section of $main into $delta_spec, above ## ADDED Requirements, and leave $main as it is" "$delta_spec"
+  fi
+  fail delta-not-applied "$main on the branch is not the result of archiving $A$F on the merge base's specs; restore it with reopen and archive again" "$main"
 done <"$scratch/caps"
 result true "" ""
