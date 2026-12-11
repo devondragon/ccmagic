@@ -143,6 +143,12 @@ End-to-end ticket lifecycle backed by Linear, GitHub Issues, or JIRA. Auto-detec
 - **Purpose:** Execute an ad-hoc task without ticket overhead.
 - **When to use:** One-off changes that don't warrant a tracker ticket.
 
+**`/ccmagic:handoff [purpose | resume]`**
+- **Purpose:** Write `HANDOFF.md` so a fresh session continues the work after `/clear`, in place of compacting; or load a handoff with `resume`.
+- **When to use:** At a stopping point in a long session, before the context fills up and compacts.
+- **Example:** `/ccmagic:handoff finish the validation and open the PR`, then `/clear`, then send any message.
+- **What it does:** Writes the handoff from the conversation (goal, current state, decisions and reasons, approaches ruled out, constraints, open questions, files, verify commands, git and ticket, next step) at the worktree root, and keeps it out of git through `.git/info/exclude`. After `/clear`, a SessionStart hook has the new session load it automatically when it was written on the current branch and the file was modified less than 7 days ago; otherwise the session only mentions it. Loading moves it to `.git/ccmagic/handoffs/` (20 kept); `resume` falls back to the newest archived handoff for the branch. A repository that tracks its own `HANDOFF.md` gets no handoff.
+
 ### Meta
 
 **`/ccmagic:init`**
@@ -182,6 +188,13 @@ End-to-end ticket lifecycle backed by Linear, GitHub Issues, or JIRA. Auto-detec
 /ccmagic:quick "rename the FooBar function to BarFoo across services"
 /ccmagic:push
 /ccmagic:pr
+```
+
+### Handing off to a fresh session
+
+```
+/ccmagic:handoff                 # Write HANDOFF.md (optional: the next session's purpose)
+/clear                           # Then send any message; the new session loads it
 ```
 
 ### Onboarding ccmagic to an existing project

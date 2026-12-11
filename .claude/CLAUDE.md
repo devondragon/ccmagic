@@ -128,14 +128,15 @@ ccmagic/
 │                              # (context, ci-status, merge-gate, pr-threads,
 │                              #  pr-reply, validate, review-route, review-guide,
 │                              #  post-review, doctor, external-review, ext,
-│                              #  openspec-check, spec-delta, base-sync)
+│                              #  openspec-check, spec-delta, base-sync, handoff)
 ├── hooks/
-│   ├── hooks.json             # PreToolUse guard, SubagentStop handshake, PostToolUse commit format
+│   ├── hooks.json             # PreToolUse guard, SubagentStop handshake, PostToolUse commit format, SessionStart handoff notice
 │   ├── pre-tool-use-guard.sh  # merge gate, force push, secrets, commit format, run record spec_delta
 │   ├── lib-commit.sh          # commit-subject parsing and pattern (sourced)
 │   ├── lib-handshake.sh       # status handshake validation (sourced)
 │   ├── subagent-stop-handshake.sh  # auto-* agents must end with the status handshake
 │   ├── subagent-stop-orchestrator.sh  # auto-ticket orchestrator may not do step work itself
+│   ├── session-start-handoff.sh  # tells a new session (startup or /clear) that HANDOFF.md is waiting
 │   └── post-tool-use-commit.sh
 ├── tests/
 │   ├── run.sh                 # plain-bash tests for bin/ and hooks/

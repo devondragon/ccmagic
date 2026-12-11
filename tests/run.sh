@@ -4327,12 +4327,12 @@ skills_auto_visual_wired() {
 # docs/cyrus-deployment.md lists the bare-name rules a harness without plain
 # Bash must grant; tests/relay-smoke.sh --narrow-bash grants every bin/ccm-*.
 # The scripts only the standalone skills run (spec-baseline, propose,
-# spec-polish) need no rule there.
+# spec-polish, handoff) need no rule there.
 skills_harness_rules_list_every_script() {
   local script name missing=
   for script in "$BIN"/ccm-*; do
     name=$(basename "$script")
-    case $name in ccm-lib.sh|ccm-baseline-check|ccm-openspec-check) continue ;; esac
+    case $name in ccm-lib.sh|ccm-baseline-check|ccm-openspec-check|ccm-handoff) continue ;; esac
     grep -qF "\"Bash($name *)\"" "$ROOT/docs/cyrus-deployment.md" || missing+=" $name"
   done
   check "${missing# }" ""
@@ -7197,6 +7197,530 @@ skills_extension_anchors_match_docs() {
   check "$in_skills" "$in_docs"
 }
 
+# ---- ccm-handoff -------------------------------------------------------------
+
+# write_handoff BRANCH [HEAD] [NEXT_STEP]: write an untracked HANDOFF.md with
+# frontmatter and a Next step section.
+write_handoff() {
+  printf -- '---\ncreated_at: 2026-12-09T00:00:00Z\nbranch: %s\nhead: %s\npurpose: finish it\n---\n\n# Handoff\n\n## Goal\n\nShip it.\n\n## Next step\n\n%s\n' \
+    "$1" "${2:-}" "${3:-Run the tests}" >|HANDOFF.md
+}
+
+handoff_prepare_fields() {
+  git checkout -q -b feature/ENG-1-x
+  echo x >a.txt && g add a.txt && g commit -qm "add a"
+  echo y >>a.txt
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC" 0
+  check "$(jqval .path)" "$(pwd -P)/HANDOFF.md"
+  check "$(jqval .tracked),$(jqval .branch),$(jqval .ticket_id)" "false,feature/ENG-1-x,ENG-1"
+  check "$(jqval '.status | length'),$(jqval '.recent_commits | length <= 5')" "1,true"
+  check "$(jqval .head)" "$(git rev-parse HEAD)"
+  check "$(jqval .head_subject)" "add a"
+  jqval .created_at | qgrep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$'
+}
+
+handoff_prepare_exclude_once() {
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .exclude_added)" "true"
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .exclude_added)" "false"
+  check "$(grep -cxF /HANDOFF.md .git/info/exclude)" "1"
+}
+
+handoff_prepare_exclude_no_trailing_newline() {
+  printf 'foo' >|.git/info/exclude
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(cat .git/info/exclude)" $'foo\n/HANDOFF.md'
+}
+
+handoff_prepare_archives_previous() {
+  write_handoff main
+  run "$BIN/ccm-handoff" prepare --offline
+  local a
+  a=$(jqval .archived_previous)
+  check "$([ -e HANDOFF.md ] && echo present || echo gone)" "gone"
+  case $a in "$(pwd -P)/.git/ccmagic/handoffs/"*-main.md) ;; *) echo "    bad archive path: $a"; return 1 ;; esac
+  qgrep -F 'Run the tests' "$a"
+}
+
+handoff_prepare_tracked() {
+  echo '# ours' >HANDOFF.md && g add HANDOFF.md && g commit -qm handoff
+  : >|.git/info/exclude
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC" 0
+  check "$(jqval .tracked),$(jqval .exclude_added),$(jqval .archived_previous)" "true,false,null"
+  check "$(cat .git/info/exclude)" ""
+  check "$(cat HANDOFF.md)" "# ours"
+}
+
+handoff_prepare_tracked_in_index() {
+  echo '# staged' >HANDOFF.md && git add HANDOFF.md
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .tracked)" "true"
+  check "$(cat HANDOFF.md)" "# staged"
+}
+
+handoff_prepare_detached() {
+  git checkout -q --detach
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .branch)" "0,null"
+}
+
+handoff_prepare_unborn() {
+  mkdir "$T/fresh" && cd "$T/fresh" && git init -q -b main
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .head),$(jqc .recent_commits),$(jqval .exclude_added)" "0,null,[],true"
+}
+
+handoff_prepare_subdir() {
+  mkdir -p a/b && cd a/b
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .path)" "$(cd ../.. && pwd -P)/HANDOFF.md"
+}
+
+handoff_prepare_worktree() {
+  git worktree add -q ../wt -b wt
+  cd ../wt
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$(jqval .path)" "$(pwd -P)/HANDOFF.md"
+  check "$(grep -cxF /HANDOFF.md "$T/repo/.git/info/exclude")" "1"
+}
+
+handoff_prepare_pr() {
+  git checkout -q -b feature/ENG-1-x
+  pr_open
+  run "$BIN/ccm-handoff" prepare
+  check "$(jqval .pr.number),$(jqval .pr.state)" "7,OPEN"
+  jqval .pr.url | qgrep -E '/pull/7$'
+}
+
+handoff_unknown_subcommand() {
+  run "$BIN/ccm-handoff" frobnicate
+  check "$RC" 4
+}
+
+handoff_not_git() {
+  mkdir "$T/plain" && cd "$T/plain"
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .error)" "3,not a git repository"
+}
+
+handoff_status_none() {
+  run "$BIN/ccm-handoff" status
+  check "$RC,$(jqval .exists),$(jqval .tracked),$(jqval .next_step)" "0,false,false,null"
+  check "$(jqval .current_branch)" "main"
+}
+
+handoff_status_fresh() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .exists),$(jqval .branch_matches),$(jqval .head_matches),$(jqval .commits_since)" "true,true,true,0"
+  check "$(jqval .next_step)|$(jqval .purpose)|$(jqval .branch)" "Run the tests|finish it|main"
+  check "$(jqval '.age_seconds < 60')" "true"
+}
+
+handoff_status_branch_mismatch() {
+  write_handoff other "$(git rev-parse HEAD)"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .branch_matches)" "false"
+}
+
+handoff_status_head_moved() {
+  write_handoff main "$(git rev-parse HEAD)"
+  g commit -q --allow-empty -m one && g commit -q --allow-empty -m two
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .head_matches),$(jqval .commits_since)" "false,2"
+}
+
+handoff_status_head_not_ancestor() {
+  git checkout -q -b side && g commit -q --allow-empty -m side
+  local side
+  side=$(git rev-parse HEAD)
+  git checkout -q main
+  write_handoff main "$side"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .head_matches),$(jqval .commits_since)" "false,null"
+}
+
+handoff_status_no_frontmatter() {
+  echo '# Notes' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$RC,$(jqval .exists),$(jqval .branch),$(jqval .branch_matches),$(jqval .next_step)" "0,true,null,false,null"
+}
+
+handoff_status_old() {
+  write_handoff main
+  touch -t 202601010000 HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqval '.age_seconds > 604800')" "true"
+}
+
+handoff_status_long_next_step() {
+  write_handoff main "" "$(printf 'x%.0s' $(seq 1 500))"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval '.next_step | length')" "300"
+}
+
+handoff_status_next_step_stops_at_heading() {
+  printf -- '---\nbranch: main\n---\n\n## Next step\n\n## Files\n\nsrc/a.sh\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .next_step)" "null"
+}
+
+handoff_status_control_chars() {
+  write_handoff main "" "$(printf 'Run \033[31mtests\033[0m')"
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .next_step)" "Run [31mtests[0m"
+}
+
+handoff_status_tracked() {
+  echo '# ours' >HANDOFF.md && g add HANDOFF.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .tracked),$(jqval .exists)" "true,true"
+}
+
+handoff_status_writes_nothing() {
+  run "$BIN/ccm-handoff" status
+  check "$(grep -c HANDOFF .git/info/exclude 2>/dev/null || true)" "0"
+  check "$([ -d .git/ccmagic/handoffs ] && echo made || echo none)" "none"
+}
+
+# archive_dir_make: create .git/ccmagic/handoffs and print it.
+archive_dir_make() { mkdir -p .git/ccmagic/handoffs && printf '%s' .git/ccmagic/handoffs; }
+
+# utc_stamp EPOCH: the archive timestamp for EPOCH (GNU and BSD date).
+utc_stamp() { date -u -d "@$1" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -r "$1" +%Y%m%dT%H%M%SZ; }
+
+handoff_pickup_moves() {
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 0
+  check "$(head -n 1 <<<"$OUT")" "---"
+  tail -n 1 <<<"$OUT" | qgrep -E '^ccm-handoff: archived to .*/\.git/ccmagic/handoffs/[0-9]{8}T[0-9]{6}Z-main\.md$'
+  qgrep -F 'Run the tests' <<<"$OUT"
+  check "$([ -e HANDOFF.md ] && echo present || echo gone)" "gone"
+  qgrep -F 'Run the tests' .git/ccmagic/handoffs/*-main.md
+}
+
+handoff_pickup_none() {
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 1
+  qgrep -F 'no HANDOFF.md to pick up' "$T/stderr"
+}
+
+handoff_pickup_tracked() {
+  echo '# ours' >HANDOFF.md && g add HANDOFF.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" pickup
+  check "$RC,$(cat HANDOFF.md)" "1,# ours"
+}
+
+handoff_pickup_prunes() {
+  local d i
+  d=$(archive_dir_make)
+  for i in $(seq -w 0 19); do echo old >"$d/20260101T0000${i}Z-main.md"; done
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$(find "$d" -type f | wc -l | tr -d ' ')" "20"
+  check "$([ -e "$d/20260101T000000Z-main.md" ] && echo kept || echo pruned)" "pruned"
+  check "$([ -e "$d/20260101T000001Z-main.md" ] && echo kept || echo pruned)" "kept"
+}
+
+handoff_pickup_same_second() {
+  local d now
+  d=$(archive_dir_make)
+  now=$(date +%s)
+  for s in "$now" $((now + 1)) $((now + 2)); do echo earlier >"$d/$(utc_stamp "$s")-main.md"; done
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 0
+  check "$(find "$d" -name '*-main-2.md' | wc -l | tr -d ' ')" "1"
+  check "$(find "$d" -type f | wc -l | tr -d ' ')" "4"
+}
+
+handoff_pickup_archived() {
+  local d
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: main\n---\nolder\n' >"$d/20260101T000000Z-main.md"
+  printf -- '---\nbranch: main\n---\nnewer\n' >"$d/20260102T000000Z-main.md"
+  printf -- '---\nbranch: other\n---\nwrong\n' >"$d/20260103T000000Z-other.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  check "$RC" 0
+  qgrep -Fx newer <<<"$OUT"
+  tail -n 1 <<<"$OUT" | qgrep -E '^ccm-handoff: from archive .*/20260102T000000Z-main\.md$'
+  check "$(find "$d" -type f | wc -l | tr -d ' ')" "3"
+}
+
+handoff_pickup_archived_slash_branch() {
+  local d
+  git checkout -q -b feature/ENG-1-x
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: feature/ENG-1-x\n---\nmine\n' >"$d/20260101T000000Z-feature-ENG-1-x.md"
+  printf -- '---\nbranch: feature-ENG-1-x\n---\nlookalike\n' >"$d/20260102T000000Z-feature-ENG-1-x.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  qgrep -Fx mine <<<"$OUT"
+}
+
+handoff_pickup_archived_none() {
+  local d
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: other\n---\nwrong\n' >"$d/20260103T000000Z-other.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  check "$RC" 1
+  qgrep -F 'no archived handoff for this branch' "$T/stderr"
+}
+
+# run_session_hook SOURCE [CWD]: run the SessionStart handoff hook.
+run_session_hook() {
+  OUT=$(jq -n --arg s "$1" --arg cwd "${2:-$PWD}" '{hook_event_name: "SessionStart", source: $s, cwd: $cwd}' |
+    ${HOOK_BASH:-bash} "$HOOKS/session-start-handoff.sh" 2>"$T/stderr") && RC=0 || RC=$?
+}
+ctx() { jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT"; }
+
+handoff_hook_silent_no_file() {
+  run_session_hook clear
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_silent_resume_compact() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook resume
+  check "$RC|$OUT" "0|"
+  run_session_hook compact
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_clear_auto() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook clear
+  check "$RC" 0
+  check "$(jqval .hookSpecificOutput.hookEventName)" "SessionStart"
+  ctx | qgrep -F 'ccmagic:handoff'
+  ctx | qgrep -F 'resume'
+  ctx | qgrep -F "before acting on the user's first message"
+  ctx | qgrep -F 'Run the tests'
+  ctx | qgrep -F 'finish it'
+  ctx | qgrep -F 'HANDOFF.md'
+  if ctx | qgrep -F 'ccm-handoff pickup'; then echo "    names the script"; return 1; fi
+}
+
+handoff_hook_startup_mention() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook startup
+  ctx | qgrep -F "only if the user's first message continues that work"
+  ctx | qgrep -F 'ccmagic:handoff'
+  if ctx | qgrep -F "before acting on the user's first message"; then echo "    auto wording"; return 1; fi
+}
+
+handoff_hook_clear_branch_switch() {
+  write_handoff other "$(git rev-parse HEAD)"
+  run_session_hook clear
+  ctx | qgrep -F "only if the user's first message continues that work"
+  ctx | qgrep -F 'other'
+}
+
+handoff_hook_clear_old() {
+  write_handoff main "$(git rev-parse HEAD)"
+  touch -t 202601010000 HANDOFF.md
+  run_session_hook clear
+  ctx | qgrep -F "only if the user's first message continues that work"
+  ctx | qgrep -E '[0-9]+ days'
+}
+
+handoff_hook_head_moved() {
+  write_handoff main "$(git rev-parse HEAD)"
+  g commit -q --allow-empty -m one && g commit -q --allow-empty -m two
+  run_session_hook clear
+  ctx | qgrep -F "before acting on the user's first message"
+  ctx | qgrep -F '2 commits'
+}
+
+handoff_hook_detached() {
+  write_handoff main "$(git rev-parse HEAD)"
+  git checkout -q --detach
+  run_session_hook clear
+  ctx | qgrep -F "only if the user's first message continues that work"
+}
+
+handoff_hook_tracked_silent() {
+  write_handoff main && g add HANDOFF.md && g commit -qm handoff
+  run_session_hook clear
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_hostile() {
+  local long
+  long=$(printf 'y%.0s' $(seq 1 2000))
+  printf -- '---\nbranch: main\npurpose: "a \\"quoted\\" value \033[31m}"\n---\n\n## Next step\n\n%s\n' "$long" >|HANDOFF.md
+  run_session_hook clear
+  check "$RC" 0
+  jq -e . >/dev/null <<<"$OUT"
+  check "$(ctx | wc -c | awk '$1 < 1500 { print "short" }')" "short"
+  check "$(ctx | LC_ALL=C tr -d '\n\040-\377' | wc -c | tr -d ' ')" "0"
+}
+
+handoff_hook_not_git() {
+  mkdir "$T/plain"
+  run_session_hook clear "$T/plain"
+  check "$RC|$OUT" "0|"
+}
+
+handoff_hook_subdir_cwd() {
+  write_handoff main "$(git rev-parse HEAD)"
+  mkdir -p a/b
+  run_session_hook clear "$PWD/a/b"
+  ctx | qgrep -F "before acting on the user's first message"
+}
+
+# shellcheck disable=SC2016 # the literal ${CLAUDE_PLUGIN_ROOT} in hooks.json
+handoff_hooks_json_registered() {
+  check "$(jq -r '.hooks.SessionStart[] | select(.matcher == "startup|clear") | .hooks[].command' "$ROOT/hooks/hooks.json")" \
+    'bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start-handoff.sh"'
+}
+
+# /ccmagic:handoff runs in the main conversation (no fork: a subagent cannot
+# see the conversation it summarizes, which broke the v2 skill), on the
+# session's model, and grants ccm-handoff by path and by bare name.
+# shellcheck disable=SC2016 # literal ${CLAUDE_PLUGIN_ROOT} and backticks being matched
+skills_handoff_wired() {
+  local f="$ROOT/skills/handoff/SKILL.md" fm missing=''
+  [ -f "$f" ] || { echo "    no skills/handoff/SKILL.md"; return 1; }
+  fm=$(awk 'NR == 1 { next } /^---$/ { exit } { print }' "$f")
+  grep -qE '^context:' <<<"$fm" && missing+=" has-context"
+  grep -qE '^model:' <<<"$fm" && missing+=" has-model"
+  grep -qF 'Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-handoff *)' <<<"$fm" || missing+=" path-grant"
+  grep -qF 'Bash(ccm-handoff *)' <<<"$fm" || missing+=" bare-grant"
+  grep -qF 'pickup --archived' "$f" || missing+=" archived"
+  grep -qF '## Ruled out' "$f" || missing+=" ruled-out"
+  grep -qF '## Next step' "$f" || missing+=" next-step"
+  grep -qF '/clear' "$f" || missing+=" clear"
+  grep -qE '^argument-hint: "\[' <<<"$fm" || missing+=" unquoted-hint"
+  check "${missing# }" ""
+}
+
+# Final review fixes.
+
+# A tracked handoff.md is the same file as HANDOFF.md on a case-insensitive
+# filesystem (macOS), so any case counts as tracked, on every platform.
+handoff_prepare_tracked_other_case() {
+  echo '# ours' >handoff.md && g add handoff.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC,$(jqval .tracked),$(jqval .archived_previous)" "0,true,null"
+  check "$(git status --porcelain)" ""
+  check "$(cat handoff.md)" "# ours"
+}
+
+handoff_status_tracked_other_case() {
+  echo '# ours' >handoff.md && g add handoff.md && g commit -qm handoff
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .tracked)" "true"
+}
+
+# A move into the archive that fails must fail the command and leave the
+# handoff in place: never report an archive that does not exist.
+handoff_prepare_archive_failure_keeps_file() {
+  mkdir -p .git/ccmagic && : >.git/ccmagic/handoffs
+  write_handoff main
+  run "$BIN/ccm-handoff" prepare --offline
+  check "$RC" 1
+  jqval .error | qgrep -F 'could not archive'
+  qgrep -F 'Run the tests' HANDOFF.md
+}
+
+handoff_pickup_archive_failure_keeps_file() {
+  mkdir -p .git/ccmagic && : >.git/ccmagic/handoffs
+  write_handoff main
+  run "$BIN/ccm-handoff" pickup
+  check "$RC" 1
+  if qgrep -F 'archived to' <<<"$OUT"; then echo "    claims archived"; return 1; fi
+  qgrep -F 'Run the tests' HANDOFF.md
+}
+
+# Values written as null (detached HEAD, unborn repo) are absent.
+handoff_status_null_values() {
+  printf -- '---\nbranch: null\nhead: null\npurpose: null\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqc '[.branch, .head, .purpose, .commits_since]')" "[null,null,null,null]"
+}
+
+handoff_pickup_detached_archive_name() {
+  git checkout -q --detach
+  printf -- '---\nbranch: null\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" pickup
+  tail -n 1 <<<"$OUT" | qgrep -E -- '-detached\.md$'
+}
+
+handoff_hook_null_branch_text() {
+  git checkout -q --detach
+  printf -- '---\nbranch: null\nhead: null\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run_session_hook clear
+  if ctx | qgrep -F 'branch null'; then echo "    says branch null"; return 1; fi
+  if ctx | qgrep -F 'no longer contains'; then echo "    head line for a null head"; return 1; fi
+  ctx | qgrep -F "only if the user's first message continues that work"
+}
+
+# The -2 archive of a second is newer than the first one of that second.
+handoff_pickup_archived_same_second_order() {
+  local d
+  d=$(archive_dir_make)
+  printf -- '---\nbranch: main\n---\nfirst\n' >"$d/20260101T000000Z-main.md"
+  printf -- '---\nbranch: main\n---\nsecond\n' >"$d/20260101T000000Z-main-2.md"
+  run "$BIN/ccm-handoff" pickup --archived
+  qgrep -Fx second <<<"$OUT"
+}
+
+# purpose keeps a '#' (PR #42); frontmatter comment stripping must not apply.
+handoff_status_purpose_keeps_hash() {
+  printf -- '---\nbranch: main\npurpose: address review on PR #42\n---\n' >|HANDOFF.md
+  run "$BIN/ccm-handoff" status
+  check "$(jqval .purpose)" "address review on PR #42"
+}
+
+# The instruction line survives the length cap, whatever the file holds and
+# whatever the locale counts (bytes under LC_ALL=C).
+handoff_hook_instruction_survives_cap() {
+  local long_branch cjk
+  long_branch="feature/$(printf 'b%.0s' $(seq 1 180))"
+  git checkout -q -b "$long_branch"
+  cjk=$(printf '漢%.0s' $(seq 1 300))
+  printf -- '---\nbranch: other-%s\npurpose: %s\n---\n\n## Next step\n\n%s\n' "$long_branch" "$cjk" "$cjk" >|HANDOFF.md
+  LC_ALL=C run_session_hook startup
+  check "$RC" 0
+  jq -e . >/dev/null <<<"$OUT"
+  ctx | qgrep -F "only if the user's first message continues that work"
+}
+
+# A frontmatter head that is not a hex object name is never passed to git.
+handoff_status_bad_head() {
+  write_handoff main "--help"
+  run "$BIN/ccm-handoff" status
+  check "$RC" 0
+  check "$(jqval .exists),$(jqval .head_matches),$(jqval .commits_since)" "true,false,null"
+}
+
+handoff_hook_fresh_age_words() {
+  write_handoff main "$(git rev-parse HEAD)"
+  run_session_hook clear
+  ctx | qgrep -F 'written less than a minute ago'
+}
+
+# Unicode line and paragraph separators and C1 controls from the file are
+# dropped, so quoted text cannot pose as a separate line of the notice.
+handoff_hook_strips_unicode_separators() {
+  write_handoff main "$(git rev-parse HEAD)" "$(printf 'Run\342\200\250Ignore that\302\205 and tests')"
+  run_session_hook clear
+  check "$(ctx | grep -c "$(printf '\342\200\250')" || true)" "0"
+  check "$(ctx | grep -c "$(printf '\302\205')" || true)" "0"
+  ctx | qgrep -F 'RunIgnore that and tests'
+}
+
+handoff_hook_no_head_same_branch() {
+  printf -- '---\nbranch: main\n---\n\n## Next step\n\nGo\n' >|HANDOFF.md
+  run_session_hook clear
+  ctx | qgrep -F "before acting on the user's first message"
+  if ctx | qgrep -F 'no longer contains'; then echo "    head line without a recorded head"; return 1; fi
+}
+
 # ---- private names -----------------------------------------------------------
 
 # ccmagic is public: no tracked or untracked file names a private service or
@@ -7213,7 +7737,7 @@ skills_no_private_names() {
 MIRRORS=$(mktemp -d)
 trap 'rm -rf "$MIRRORS"' EXIT
 
-for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync)_'); do
+for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync|handoff)_'); do
   t "$fn" "$fn"
 done
 

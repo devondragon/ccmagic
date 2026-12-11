@@ -2,6 +2,27 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.0] - 2026-12
+
+Session handoff: write the state of a long session to `HANDOFF.md`, run `/clear`, and let the next session start from it, in place of compacting. Compaction tends to lose the reasons behind decisions, the approaches that failed, exact values, and which questions are open; the handoff keeps them. Design: `docs/handoff-design.md`.
+
+### Added
+
+- `/ccmagic:handoff [purpose]` writes `HANDOFF.md` at the root of the current worktree from the conversation. It runs in the main conversation, on the session's model, because the conversation is what it records. The optional purpose says what the next session is for.
+- The handoff has YAML frontmatter (`created_at`, `branch`, `head`, `ticket`, `pr`, `purpose`) and fixed sections: Goal, Current state, Decisions (with reasons, the user's marked as theirs), Ruled out, Constraints and preferences, Open questions, Files, Verify (exact commands), Git and ticket, and Next step. Exact values are copied verbatim, open questions stay phrased as questions, and secrets are left out.
+- `/ccmagic:handoff resume` loads the handoff, checks its branch and commit against the checkout, and continues from its next step. With no `HANDOFF.md`, it loads the newest archived handoff for the current branch without moving it, so a handoff that was loaded and then lost can be recovered.
+- A `SessionStart` hook (`hooks/session-start-handoff.sh`, on `startup` and `clear`) tells a new session that an untracked `HANDOFF.md` is waiting, with its path, age, purpose, and next step, and points it at `/ccmagic:handoff resume`. The session loads the handoff before acting on the first message only after `/clear`, on the branch the handoff was written on, when the file was last modified less than 7 days ago. Otherwise (a new terminal, a different branch, a detached HEAD, a handoff 7 days old or older) it mentions the handoff in one line and loads it only if the first message continues that work or asks to resume. Commits made on the same branch since the handoff don't stop the automatic load; the notice gives their count, or says the branch no longer contains the handoff's commit after a rebase or amend. The hook prints nothing when there is no handoff and never blocks or fails a session start. `resume`, `compact`, and `fork` sessions are left alone.
+- `bin/ccm-handoff`: `prepare` (path, branch, commit, uncommitted files, recent commits, ticket, and PR, as JSON), `status` (for the hook: whether a handoff exists, its age, and whether its branch and commit match; writes nothing), and `pickup` / `pickup --archived` (print the handoff; `pickup` also archives it).
+- The first handoff adds `/HANDOFF.md` to the clone's `.git/info/exclude`, so the file stays out of `git status`, `git add -A`, and `git commit -a` (an explicit `git add -f` still adds it). The repository's `.gitignore` is not changed.
+- Loading a handoff moves it to `.git/ccmagic/handoffs/` (per worktree, newest 20 kept), so a later session is not handed it again. Writing a new handoff over one that was never loaded archives the old one first.
+- If an earlier handoff cannot be moved to the archive, `prepare` exits 1 with an error and `pickup` fails, and the file is left in place.
+- A repository that tracks its own `HANDOFF.md` (in the index or in `HEAD`, in any letter case) gets no handoff: `prepare` writes nothing, the skill says why, and the hook stays silent.
+
+### Notes
+
+- Compaction is unchanged. `/compact` and auto-compaction work as before and remain the fallback when a session fills up before a handoff.
+- This replaces the `handoff` skill removed in 3.0.0, which ran in a forked subagent that could not see the conversation it was meant to summarize, and depended on the removed `context/` directory.
+- `ccm-handoff` is run only by `/ccmagic:handoff`, never by `/auto-ticket`, so headless runners (`docs/cyrus-deployment.md`) need no new permission rule.
 ## [4.1.1] - 2026-12
 
 ### Fixed
