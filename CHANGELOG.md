@@ -2,6 +2,12 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] - 2026-12
+
+### Changed
+
+- A plain ticket's spec delta can create a capability. `ccm-spec-delta check` accepts a delta for a capability the merge base has no spec for when it holds only `## ADDED Requirements`, at least one, and reports `capability-new` only for a delta with any other section or none. `ccm-spec-delta scope` accepts an added `openspec/specs/<cap>/spec.md` when its capability is in the archive folder, has no spec at BASE's tip, and its archived delta is ADDED-only, fails `delta-specs` otherwise, and lists the new capabilities in `created`. A removed or renamed spec still fails. work-ticket creates a capability only when the ticket asks for that spec, and otherwise still names uncovered behavior in the PR body with a follow-up.
+
 ## [4.0.0] - 2026-12
 
 A repository that relied on any of the rules listed under Removed must install the extension plugin that now provides them and add it to `extensions:` in `.claude/ccmagic.local.md` on its base branch (`docs/extensions.md`). Without it those tickets run as ordinary tickets, and the external gate's own checks may then park them.
