@@ -2,6 +2,12 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.1] - 2026-12
+
+### Fixed
+
+- `ccm-spec-delta scope` names the fix when a new capability's archived delta has no `## Purpose`. `openspec archive` writes a placeholder Purpose for such a delta, so a spec whose Purpose was written after the archive never matches the replay; `delta-not-applied` now says to copy the spec's `## Purpose` into the archived delta and names that file. work-ticket's resume rule treats it as a correction, not a park. A branch archived before 4.1.0 hit this on every resumed run.
+
 ## [4.1.0] - 2026-12
 
 ### Changed

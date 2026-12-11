@@ -5916,6 +5916,33 @@ specdelta_scope_new_capability() {
   check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-specs,openspec/specs/billing/spec.md"
 }
 
+# A new capability archived from a delta with no Purpose gets the archive's
+# placeholder Purpose; a real Purpose written into the spec afterward fails
+# delta-not-applied with a detail naming the delta to fix, and copying the
+# Purpose into the archived delta passes.
+specdelta_scope_new_capability_purpose() {
+  need_openspec || return 0
+  sd_repo
+  mkdir -p "$SDC/specs/billing"
+  printf '## ADDED Requirements\n\n### Requirement: Bill\nThe system SHALL bill.\n\n#### Scenario: Bill\n- **WHEN** billed\n- **THEN** a bill\n' >"$SDC/specs/billing/spec.md"
+  sd_archive
+  local spec=openspec/specs/billing/spec.md purpose='Billing sends every account one bill at the end of each month.'
+  awk -v p="$purpose" 'f == 1 && NF { print p; f = 2; next } { print } /^## Purpose[[:space:]]*$/ && !f { f = 1 }' "$spec" >"$T/spec" && cp "$T/spec" "$spec"
+  grep -qxF "$purpose" "$spec" || { echo "    the fixture spec has no Purpose line to replace"; return 1; }
+  gcommit 'docs: billing purpose'
+  sd scope ENG-12 main
+  check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-not-applied,$SDF/specs/billing/spec.md"
+  case $(jqval .detail) in *"has no ## Purpose section"*) ;; *) echo "    detail: $(jqval .detail)"; return 1 ;; esac
+  { printf '## Purpose\n%s\n\n' "$purpose"; cat "$SDF/specs/billing/spec.md"; } >"$T/delta" && cp "$T/delta" "$SDF/specs/billing/spec.md"
+  gcommit 'fix: purpose in the delta'
+  sd scope ENG-12 main
+  check "$RC,$(jqval .pass)" "0,true"
+  # Any other difference keeps the generic detail.
+  echo 'hand edit' >>"$spec"
+  sd scope --worktree ENG-12 main
+  check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-not-applied,$spec"
+}
+
 specdelta_scope_file_rules() {
   need_openspec || return 0
   sd_repo
