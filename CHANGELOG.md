@@ -2,7 +2,7 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.1.0] - 2026-12
+## [4.2.0] - 2026-12
 
 Session handoff: write the state of a long session to `HANDOFF.md`, run `/clear`, and let the next session start from it, in place of compacting. Compaction tends to lose the reasons behind decisions, the approaches that failed, exact values, and which questions are open; the handoff keeps them. Design: `docs/handoff-design.md`.
 
@@ -23,6 +23,17 @@ Session handoff: write the state of a long session to `HANDOFF.md`, run `/clear`
 - Compaction is unchanged. `/compact` and auto-compaction work as before and remain the fallback when a session fills up before a handoff.
 - This replaces the `handoff` skill removed in 3.0.0, which ran in a forked subagent that could not see the conversation it was meant to summarize, and depended on the removed `context/` directory.
 - `ccm-handoff` is run only by `/ccmagic:handoff`, never by `/auto-ticket`, so headless runners (`docs/cyrus-deployment.md`) need no new permission rule.
+## [4.1.1] - 2026-12
+
+### Fixed
+
+- `ccm-spec-delta scope` names the fix when a new capability's archived delta has no `## Purpose`. `openspec archive` writes a placeholder Purpose for such a delta, so a spec whose Purpose was written after the archive never matches the replay; `delta-not-applied` now says to copy the spec's `## Purpose` into the archived delta and names that file. work-ticket's resume rule treats it as a correction, not a park. A branch archived before 4.1.0 hit this on every resumed run.
+
+## [4.1.0] - 2026-12
+
+### Changed
+
+- A plain ticket's spec delta can create a capability. `ccm-spec-delta check` accepts a delta for a capability the merge base has no spec for when it holds only `## ADDED Requirements`, at least one, and reports `capability-new` only for a delta with any other section or none. `ccm-spec-delta scope` accepts an added `openspec/specs/<cap>/spec.md` when its capability is in the archive folder, has no spec at BASE's tip, and its archived delta is ADDED-only, fails `delta-specs` otherwise, and lists the new capabilities in `created`. A removed or renamed spec still fails. work-ticket creates a capability only when the ticket asks for that spec, and otherwise still names uncovered behavior in the PR body with a follow-up.
 
 ## [4.0.0] - 2026-12
 

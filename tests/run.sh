@@ -5830,7 +5830,7 @@ specdelta_check_rules() {
   sd check eng-12-count-display main
   check "$RC" "0"
   mkdir -p "$SDC/specs/billing"
-  printf '## ADDED Requirements\n\n### Requirement: Bill\nThe system SHALL bill.\n\n#### Scenario: Bill\n- **WHEN** billed\n- **THEN** a bill\n' >"$SDC/specs/billing/spec.md"
+  printf '## ADDED Requirements\n\n### Requirement: Bill\nThe system SHALL bill.\n\n#### Scenario: Bill\n- **WHEN** billed\n- **THEN** a bill\n\n## REMOVED Requirements\n\n### Requirement: Old bill\n**Reason**: gone\n**Migration**: none\n' >"$SDC/specs/billing/spec.md"
   sed 's/Requirement: Count display/Requirement: Count displays/' "$SD_FIXTURE/eng-12-count-display/specs/counting/spec.md" >"$SDC/specs/counting/spec.md"
   echo '- [ ] 1.1 nothing' >"$SDC/tasks.md"
   printf 'Asked by someone@example.com \xe2\x80\x94 today\n' >>"$SDC/proposal.md"
@@ -5838,6 +5838,25 @@ specdelta_check_rules() {
   check "$RC,$(jqval '[.findings[].rule] | unique | join(",")')" "1,capability-new,dash,files,personal-identifier,requirement-not-found"
   sd check --worktree add-reset main
   check "$RC,$(jqval '[.findings[].rule] | index("name-collision") != null')" "1,true"
+}
+
+# A delta for a capability the merge base has no spec for creates it: an
+# ADDED-only delta passes check, and one with any other section, or with no
+# requirement, is capability-new.
+SD_NEW_CAP='## Purpose\nBilling sends every account one bill at the end of each month.\n\n## ADDED Requirements\n\n### Requirement: Bill\nThe system SHALL bill.\n\n#### Scenario: Bill\n- **WHEN** billed\n- **THEN** a bill\n'
+specdelta_check_new_capability() {
+  sd_repo
+  mkdir -p "$SDC/specs/billing"
+  # shellcheck disable=SC2059 # the fixture is the format string
+  printf "$SD_NEW_CAP" >"$SDC/specs/billing/spec.md"
+  sd check --worktree eng-12-count-display main
+  check "$RC,$(jqval '.findings | length')" "0,0"
+  printf '\n## MODIFIED Requirements\n\n### Requirement: Old bill\nThe system SHALL bill twice.\n\n#### Scenario: Twice\n- **WHEN** billed\n- **THEN** two bills\n' >>"$SDC/specs/billing/spec.md"
+  sd check --worktree eng-12-count-display main
+  check "$RC,$(jqval '[.findings[].rule] | join(",")'),$(jqval '.findings[0].message')" "1,capability-new,capability billing has no openspec/specs/billing/spec.md at the merge base, so this delta creates it, and it has MODIFIED requirements, and a new capability's delta holds only ADDED requirements"
+  printf '## Purpose\nBilling sends every account one bill at the end of each month.\n\n## ADDED Requirements\n' >"$SDC/specs/billing/spec.md"
+  sd check --worktree eng-12-count-display main
+  check "$RC,$(jqval '.findings[0].message')" "1,capability billing has no openspec/specs/billing/spec.md at the merge base, so this delta creates it, and it adds no requirement"
 }
 
 specdelta_scope_no_openspec_change_is_none() {
@@ -5871,6 +5890,57 @@ specdelta_scope_true_archive_passes() {
   check "$RC,$(jqval .spec_delta),$(jqval .folder)" "0,$SDF,$SDF"
   check "$(git_state)" "$before"
   check "$(command ls -A "$T/tmp")" ""
+}
+
+# A new capability archived from an ADDED-only delta passes scope and is listed
+# in created; one whose spec BASE's tip already has, or whose archived delta
+# holds another section, fails delta-specs.
+specdelta_scope_new_capability() {
+  need_openspec || return 0
+  sd_repo
+  mkdir -p "$SDC/specs/billing"
+  # shellcheck disable=SC2059 # the fixture is the format string
+  printf "$SD_NEW_CAP" >"$SDC/specs/billing/spec.md"
+  sd_archive
+  sd scope ENG-12 main
+  check "$RC,$(jq -c .capabilities <<<"$OUT"),$(jq -c .created <<<"$OUT")" '0,["billing","counting"],["billing"]'
+  printf '\n## MODIFIED Requirements\n\n### Requirement: Bill\nThe system SHALL bill twice.\n\n#### Scenario: Twice\n- **WHEN** billed\n- **THEN** two bills\n' >>"$SDF/specs/billing/spec.md"
+  sd scope --worktree ENG-12 main
+  check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-specs,$SDF/specs/billing/spec.md"
+  sd_reset
+  git checkout -q main
+  mkdir -p openspec/specs/billing && echo '# billing' >openspec/specs/billing/spec.md
+  gcommit 'billing on main'
+  git checkout -q fix/eng-12
+  sd scope ENG-12 main
+  check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-specs,openspec/specs/billing/spec.md"
+}
+
+# A new capability archived from a delta with no Purpose gets the archive's
+# placeholder Purpose; a real Purpose written into the spec afterward fails
+# delta-not-applied with a detail naming the delta to fix, and copying the
+# Purpose into the archived delta passes.
+specdelta_scope_new_capability_purpose() {
+  need_openspec || return 0
+  sd_repo
+  mkdir -p "$SDC/specs/billing"
+  printf '## ADDED Requirements\n\n### Requirement: Bill\nThe system SHALL bill.\n\n#### Scenario: Bill\n- **WHEN** billed\n- **THEN** a bill\n' >"$SDC/specs/billing/spec.md"
+  sd_archive
+  local spec=openspec/specs/billing/spec.md purpose='Billing sends every account one bill at the end of each month.'
+  awk -v p="$purpose" 'f == 1 && NF { print p; f = 2; next } { print } /^## Purpose[[:space:]]*$/ && !f { f = 1 }' "$spec" >"$T/spec" && cp "$T/spec" "$spec"
+  grep -qxF "$purpose" "$spec" || { echo "    the fixture spec has no Purpose line to replace"; return 1; }
+  gcommit 'docs: billing purpose'
+  sd scope ENG-12 main
+  check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-not-applied,$SDF/specs/billing/spec.md"
+  case $(jqval .detail) in *"has no ## Purpose section"*) ;; *) echo "    detail: $(jqval .detail)"; return 1 ;; esac
+  { printf '## Purpose\n%s\n\n' "$purpose"; cat "$SDF/specs/billing/spec.md"; } >"$T/delta" && cp "$T/delta" "$SDF/specs/billing/spec.md"
+  gcommit 'fix: purpose in the delta'
+  sd scope ENG-12 main
+  check "$RC,$(jqval .pass)" "0,true"
+  # Any other difference keeps the generic detail.
+  echo 'hand edit' >>"$spec"
+  sd scope --worktree ENG-12 main
+  check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-not-applied,$spec"
 }
 
 specdelta_scope_file_rules() {

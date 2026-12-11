@@ -1,8 +1,8 @@
 # Session handoff design
 
 **Date:** 2026-12-09
-**Status:** Approved, implemented in 4.1.0
-**Target version:** 4.1.0
+**Status:** Approved, implemented in 4.2.0
+**Target version:** 4.2.0
 
 ## Intent
 
@@ -142,7 +142,7 @@ New sections in `tests/run.sh`:
 - `README.md`: a short section on the handoff workflow and the new script in the `bin/` table and hooks list.
 - `skills/help/SKILL.md`: add `/ccmagic:handoff`.
 - `.claude/CLAUDE.md`: add `ccm-handoff` and the new hook to the structure listing.
-- `CHANGELOG.md`: 4.1.0 entry. `plugin.json` and `marketplace.json` version bump to 4.1.0.
+- `CHANGELOG.md`: 4.2.0 entry. `plugin.json` and `marketplace.json` version bump to 4.2.0.
 
 ## Calls made
 

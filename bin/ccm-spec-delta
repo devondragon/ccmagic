@@ -39,8 +39,9 @@
 # check: the delta folder before the archive. Rules: change-name,
 #   name-collision, files (a file other than proposal.md and
 #   specs/<cap>/spec.md, or no spec at all), capability-name, capability-new
-#   (no openspec/specs/<cap>/spec.md at the merge base: a plain ticket never
-#   creates a capability), requirement-not-found (a MODIFIED, REMOVED, or
+#   (no openspec/specs/<cap>/spec.md at the merge base, so the delta creates
+#   the capability, and it holds anything but ADDED requirements, or none),
+#   requirement-not-found (a MODIFIED, REMOVED, or
 #   RENAMED FROM name the capability's spec at the merge base does not have),
 #   dash, personal-identifier. Reads the folder from the working tree with
 #   --worktree, else from HEAD.
@@ -48,8 +49,10 @@
 #
 # scope: the branch's OpenSpec files after the archive, by these file rules,
 #   in order: delta-active, delta-outside, delta-folders, delta-name,
-#   delta-content, delta-specs,
-#   delta-collision (against the active changes at BASE's tip); then
+#   delta-content, delta-specs (a spec is modified, or added for a new
+#   capability whose spec BASE's tip lacks and whose delta holds only ADDED
+#   requirements; never removed or renamed), delta-collision (against the
+#   active changes at BASE's tip); then
 #   delta-not-applied, which replays `openspec archive` on the merge base's
 #   OpenSpec tree in a scratch directory and compares each capability's
 #   spec.md with the branch's, byte for byte. The rules apply only in delta
@@ -57,8 +60,9 @@
 #   otherwise scope passes with spec_delta "none". With --worktree the branch
 #   is the working tree: tracked changes and the untracked files under
 #   openspec/.
-#   Output: {pass, mode, delta, spec_delta, folder, capabilities, rule, detail,
-#            file, base, merge_base}
+#   Output: {pass, mode, delta, spec_delta, folder, capabilities, created,
+#            rule, detail, file, base, merge_base}, where created lists the
+#            capabilities the delta creates
 #
 # record: the spec_delta a version 2 run record carries for the PR whose head
 #   is HEAD (a commit: the run record's head_sha), read from the files the PR
@@ -163,6 +167,16 @@ archive_folders() {
 }
 # names_of FILE: every requirement name a delta touches, lowercased, sorted.
 names_of() { ccm_delta_refs "$1" all | awk -F'\t' '$1 == "R" { print tolower($4) }' | LC_ALL=C sort -u; }
+# new_capability_problem FILE: why the delta FILE cannot create a capability,
+# empty when it can. A new capability's delta holds only ADDED requirements, at
+# least one, so the archive writes exactly the delta and replaces nothing.
+new_capability_problem() {
+  local kinds other
+  kinds=$(ccm_delta_refs "$1" all | awk -F'\t' '$1 == "R" { k = $3; if (k == "renamed-to") k = "renamed"; print toupper(k) }' | LC_ALL=C sort -u)
+  if [ -z "$kinds" ]; then echo "it adds no requirement"; return 0; fi
+  other=$(grep -vx ADDED <<<"$kinds" | paste -sd, - | sed 's/,/, /g' || true)
+  [ -z "$other" ] || echo "it has $other requirements, and a new capability's delta holds only ADDED requirements"
+}
 
 # collisions CAPLIST OUT: for each "capability<TAB>name" line of CAPLIST (names
 # lowercased), every active change at BASE's tip, other than SELF, whose delta
@@ -311,7 +325,8 @@ if [ "$mode" = check ]; then
         [[ $cap =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || finding capability-name "$dir/$rel" 0 "capability folder $cap is not one-segment kebab-case"
         current=openspec/specs/$cap/spec.md
         if ! at "$mb_sha" "$current"; then
-          finding capability-new "$dir/$rel" 0 "capability $cap has no $current at the merge base; a plain ticket changes only capabilities that exist, so leave this behavior out of the delta and name it in the PR body"
+          why=$(new_capability_problem "$copy/$rel")
+          [ -z "$why" ] || finding capability-new "$dir/$rel" 0 "capability $cap has no $current at the merge base, so this delta creates it, and $why"
           continue
         fi
         git cat-file blob "$mb_sha:$current" >"$scratch/current"
@@ -435,16 +450,16 @@ fi
 # ---- scope ----------------------------------------------------------------------
 
 key=$(ticket_key "${args[0]}")
-F="" caps_json='[]' delta=false
+F="" caps_json='[]' created_json='[]' delta=false
 result() {
   local sd=null extra=${5:-}
   [ -n "$extra" ] || extra='{}'
   if [ "$delta" = false ]; then sd='"none"'; elif [ -n "$F" ]; then sd=$(jq -n --arg f "$A$F" '$f'); fi
   jq -n --argjson pass "$1" --arg rule "$2" --arg detail "$3" --arg file "${4:-}" --argjson delta "$delta" \
-    --argjson sd "$sd" --arg folder "$F" --argjson caps "$caps_json" --arg base "$base_sha" --arg mb "$mb_sha" \
+    --argjson sd "$sd" --arg folder "$F" --argjson caps "$caps_json" --argjson created "$created_json" --arg base "$base_sha" --arg mb "$mb_sha" \
     --argjson extra "$extra" '
     {pass: $pass, mode: "scope", delta: $delta, spec_delta: $sd,
-     folder: (if $folder == "" then null else "openspec/changes/archive/" + $folder end), capabilities: $caps,
+     folder: (if $folder == "" then null else "openspec/changes/archive/" + $folder end), capabilities: $caps, created: $created,
      rule: (if $rule == "" then null else $rule end), detail: (if $detail == "" then null else $detail end),
      file: (if $file == "" then null else $file end), base: $base, merge_base: $mb} + $extra'
   [ "$1" = true ] && exit 0
@@ -492,19 +507,29 @@ caps_json=$(jq -R . "$scratch/caps" | jq -sc .)
 first=$(awk -F'\t' 'NR == FNR { cap[$0] = 1; next }
   { for (i = 2; i <= 3; i++) if (index($i, "openspec/specs/") == 1) {
       split($i, p, "/")
-      if ($1 != "M" || $i !~ /^openspec\/specs\/[^\/]+\/spec\.md$/ || !(p[3] in cap)) { print $1 "\t" $i; exit } } }' "$scratch/caps" "$changes")
+      if (($1 != "M" && $1 != "A") || $i !~ /^openspec\/specs\/[^\/]+\/spec\.md$/ || !(p[3] in cap)) { print $1 "\t" $i; exit } } }' "$scratch/caps" "$changes")
 if [ -n "$first" ]; then
   st=${first%%$'\t'*} p=${first#*$'\t'}
   case $st in
-    M) fail delta-specs "$p changes, and the delta in $A$F has no specs/ folder for its capability" "$p" ;;
-    A) fail delta-specs "$p is added; a plain ticket never creates a capability" "$p" ;;
-    *) fail delta-specs "$p is removed or renamed; a plain ticket never retires a capability" "$p" ;;
+    M|A) fail delta-specs "$p changes, and the delta in $A$F has no specs/ folder for its capability" "$p" ;;
+    *) fail delta-specs "$p is removed or renamed; a plain ticket never retires or renames a capability" "$p" ;;
   esac
 fi
 while IFS= read -r cap; do
-  awk -F'\t' -v p="openspec/specs/$cap/spec.md" '$1 == "M" && $3 == p { ok = 1 } END { exit !ok }' "$changes" ||
+  awk -F'\t' -v p="openspec/specs/$cap/spec.md" '($1 == "M" || $1 == "A") && $3 == p { ok = 1 } END { exit !ok }' "$changes" ||
     fail delta-specs "the delta in $A$F changes $cap, and openspec/specs/$cap/spec.md is unchanged; run openspec archive" "openspec/specs/$cap/spec.md"
 done <"$scratch/caps"
+# A new capability (its spec added): none at BASE's tip, as the gate reads it, and an ADDED-only delta.
+awk -F'\t' '$1 == "A" && $3 ~ /^openspec\/specs\/[^\/]+\/spec\.md$/ { split($3, p, "/"); print p[3] }' "$changes" | LC_ALL=C sort -u >"$scratch/created"
+while IFS= read -r cap; do
+  main=openspec/specs/$cap/spec.md
+  ! at "$base_sha" "$main" ||
+    fail delta-specs "$main is added, and capability $cap already has a spec at $base; change it with a MODIFIED delta after merging $base in" "$main"
+  side_cat "$A$F/specs/$cap/spec.md" "$scratch/new.md" || unreadable "cannot read $A$F/specs/$cap/spec.md on the branch"
+  why=$(new_capability_problem "$scratch/new.md")
+  [ -z "$why" ] || fail delta-specs "$A$F/specs/$cap/spec.md creates capability $cap, and $why" "$A$F/specs/$cap/spec.md"
+done <"$scratch/created"
+created_json=$(jq -R . "$scratch/created" | jq -sc .)
 # 7. delta-collision
 : >"$scratch/mine"
 while IFS= read -r cap; do
@@ -534,7 +559,15 @@ fi
 while IFS= read -r cap; do
   main=openspec/specs/$cap/spec.md
   side_cat "$main" "$scratch/side.md" || fail delta-not-applied "$main is missing on the branch" "$main"
-  cmp -s "$replay/$main" "$scratch/side.md" ||
-    fail delta-not-applied "$main on the branch is not the result of archiving $A$F on the merge base's specs; restore it with reopen and archive again" "$main"
+  cmp -s "$replay/$main" "$scratch/side.md" && continue
+  # A new capability whose delta has no Purpose: openspec archive writes a
+  # placeholder Purpose, so a spec whose Purpose was written after the archive
+  # never matches the replay. Say how to fix it, since the requirements may match.
+  delta_spec=$A$F/specs/$cap/spec.md
+  if grep -qx "$cap" "$scratch/created" && side_cat "$delta_spec" "$scratch/delta-cap.md" &&
+    ! grep -q '^## Purpose[[:space:]]*$' "$scratch/delta-cap.md" && grep -q '^## Purpose[[:space:]]*$' "$scratch/side.md"; then
+    fail delta-not-applied "$main creates capability $cap, and its delta $delta_spec has no ## Purpose section, so openspec archive writes a placeholder Purpose and the spec on the branch, whose Purpose was written after the archive, does not match; copy the ## Purpose section of $main into $delta_spec, above ## ADDED Requirements, and leave $main as it is" "$delta_spec"
+  fi
+  fail delta-not-applied "$main on the branch is not the result of archiving $A$F on the merge base's specs; restore it with reopen and archive again" "$main"
 done <"$scratch/caps"
 result true "" ""
