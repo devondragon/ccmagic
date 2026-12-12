@@ -6,7 +6,7 @@ All notable changes to ccmagic are documented here. The format follows [Keep a C
 
 ### Fixed
 
-- `ccm-finish-guard` ignores a `base-sync` entry with status `up-to-date` or `not-applicable`. Such a sync merged nothing, and the run contract says it adds no entry, but RV-263's run recorded its `up-to-date` start sync as `not-applicable` anyway, and the guard refused the finish step of an otherwise finished run (`base-sync-not-done`). Any other `base-sync` status except `done` still fails the guard.
+- `ccm-finish-guard` ignores a `base-sync` entry with status `up-to-date` or `not-applicable`. Such a sync merged nothing, and the run contract says it adds no entry, but one run recorded its `up-to-date` start sync as `not-applicable` anyway, and the guard refused the finish step of an otherwise finished run (`base-sync-not-done`). Any other `base-sync` status except `done` still fails the guard.
 
 ## [4.2.0] - 2026-12
 

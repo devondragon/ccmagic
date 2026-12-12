@@ -80,7 +80,7 @@ valid=$(jq -r 'if type == "array" and length > 0
 
 # A base-sync entry that says no merge happened (`up-to-date`, `not-applicable`) records nothing: the run contract says
 # such a sync adds no entry, but a run that wrote one anyway is not a park, and the entry is not a code change. Drop
-# those entries before the checks (RV-263, 2026-12-12: an `up-to-date` sync recorded as `not-applicable` parked a
+# those entries before the checks (2026-12-12: an `up-to-date` sync recorded as `not-applicable` parked a
 # finished run).
 steps=$(jq -c '[.[] | select(.step != "base-sync" or (.status != "up-to-date" and .status != "not-applicable"))]' <<<"$steps")
 
