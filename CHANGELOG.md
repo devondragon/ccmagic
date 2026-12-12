@@ -2,6 +2,12 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.1] - 2026-12-12
+
+### Fixed
+
+- `ccm-finish-guard` ignores a `base-sync` entry with status `up-to-date` or `not-applicable`. Such a sync merged nothing, and the run contract says it adds no entry, but RV-263's run recorded its `up-to-date` start sync as `not-applicable` anyway, and the guard refused the finish step of an otherwise finished run (`base-sync-not-done`). Any other `base-sync` status except `done` still fails the guard.
+
 ## [4.2.0] - 2026-12
 
 Session handoff: write the state of a long session to `HANDOFF.md`, run `/clear`, and let the next session start from it, in place of compacting. Compaction tends to lose the reasons behind decisions, the approaches that failed, exact values, and which questions are open; the handoff keeps them. Design: `docs/handoff-design.md`.

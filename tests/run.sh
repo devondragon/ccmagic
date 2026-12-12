@@ -4390,6 +4390,13 @@ finish_guard_fails_rs175_steps() {
   check "$(jqval .status),$RC,$(jqval .rule)" "fail,1,validate-not-done"
 }
 
+finish_guard_ignores_noop_base_sync() {
+  run_finish_guard '[{"step": "base-sync", "status": "not-applicable", "reason": "up-to-date with origin/main"}, {"step": "work-ticket", "status": "done"}, {"step": "validate", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "base-sync", "status": "up-to-date"}]'
+  check "$(jqval .status),$RC" "pass,0"
+  run_finish_guard '[{"step": "work-ticket", "status": "done"}, {"step": "validate", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "base-sync", "status": "needs-human", "reason": "dirty"}]'
+  check "$(jqval .status),$RC,$(jqval .rule)" "fail,1,base-sync-not-done"
+}
+
 finish_guard_fails_trailing_validate_needs_human() {
   run_finish_guard '[{"step": "work-ticket", "status": "done"}, {"step": "review-ticket", "status": "clean"}, {"step": "validate", "status": "done"}, {"step": "validate", "status": "needs-human", "reason": "environment: npm ci exited 1"}]'
   check "$(jqval .status),$RC,$(jqval .rule)" "fail,1,validate-not-done"

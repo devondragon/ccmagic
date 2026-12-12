@@ -23,7 +23,8 @@
 #     of the base, made with ccm-base-sync), and every change is validated
 #     before the run ends. A conflict fix pass is a work-ticket entry like any
 #     fix pass. The needs-human entries of a park never reach this guard;
-#   - no base-sync entry other than `done`: a base-sync needs-human is a park
+#   - no base-sync entry other than `done` (an `up-to-date` or `not-applicable` entry, which records no merge, is
+#     dropped first): a base-sync needs-human is a park
 #     (SKILL.md Step 0 item 0, base-sync.md), never a verdict a later step
 #     resolves, so a run that went on past one would hand an external merge
 #     gate a record it parks as run-overrode-verdict (cclens2 CC2-12, 2026-12-01).
@@ -76,6 +77,12 @@ valid=$(jq -r 'if type == "array" and length > 0
     and all(.[]; type == "object" and (.step | type) == "string" and (.status | type) == "string")
   then "yes" else "no" end' <<<"$steps" 2>/dev/null || echo no)
 [ "$valid" = yes ] || fail steps-unreadable finish-ticket "the steps are not a non-empty JSON array of {step, status} objects"
+
+# A base-sync entry that says no merge happened (`up-to-date`, `not-applicable`) records nothing: the run contract says
+# such a sync adds no entry, but a run that wrote one anyway is not a park, and the entry is not a code change. Drop
+# those entries before the checks (RV-263, 2026-12-12: an `up-to-date` sync recorded as `not-applicable` parked a
+# finished run).
+steps=$(jq -c '[.[] | select(.step != "base-sync" or (.status != "up-to-date" and .status != "not-applicable"))]' <<<"$steps")
 
 # Index and entry of the latest step NAME, ignoring finish-ticket entries.
 latest() {
