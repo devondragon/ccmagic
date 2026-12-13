@@ -4,7 +4,7 @@ All notable changes to ccmagic are documented here. The format follows [Keep a C
 
 ## [4.3.0] - 2026-12-13
 
-Install this release only after the Reeve version that reads `for:` and `against:` from a finding's options is deployed. An older Reeve still shows the item's options and recommendation, but it cuts each option at 300 characters, its reasons included, so a long option loses the end of its `against:` cost.
+Install this release only after the external merge gate version that reads `for:` and `against:` from a finding's options is deployed. An older version of the gate still shows the item's options and recommendation, but it cuts each option at 300 characters, its reasons included, so a long option loses the end of its `against:` cost.
 
 ### Changed
 

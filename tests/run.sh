@@ -4794,7 +4794,7 @@ skills_decision_follow_up_form() {
   # for: and against: from an option first.
   for k in 'A: {option} (for: {reason}; against: {cost}). B: {option} (for: {reason}; against: {cost})' 'a pro and a con for each option' \
     'under 1000 characters' 'keeps the first 2000' 'each option'"'"'s `for:` and `against:` are the item'"'"'s' 'never invents a `for:`' \
-    'only after the Reeve version that reads `for:` and `against:` from a finding'"'"'s options is deployed' 'cuts each option at 300 characters, its reasons included'; do
+    'only after the external merge gate version that reads `for:` and `against:` from a finding'"'"'s options is deployed' 'cuts each option at 300 characters, its reasons included'; do
     section "$ROOT/CHANGELOG.md" '^## \[4\.3\.0\] - 2026-12-13' '^## \[4\.2\.2\]' | qgrep -F "$k" || missing+=" changelog-4.3.0[$k]"
   done
   [ "$(printf '%s\n' 4.3.0 "$pv" | sort -V | head -1)" = 4.3.0 ] || missing+=" version-old-4.3.0:$pv"
