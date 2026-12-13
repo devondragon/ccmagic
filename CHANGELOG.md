@@ -2,6 +2,16 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.0] - 2026-12-13
+
+Install this release only after the external merge gate version that reads `for:` and `against:` from a finding's options is deployed. An older version of the gate still shows the item's options and recommendation, but it cuts each option at 300 characters, its reasons included, so a long option loses the end of its `against:` cost.
+
+### Changed
+
+- Each option of a `needs a decision:` follow-up now carries a reason for it as well as its cost. The one-line form is now `needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (for: {reason}; against: {cost}). B: {option} (for: {reason}; against: {cost}). Recommended: {letter}. {why, in one sentence}` (pr-feedback's and work-ticket's still leave out `[{severity}] `). The external merge gate's decision page shows a pro and a con for each option, and the old `(cost: ...)` form gave it only the con, so the pro was always empty. `for:` says what choosing the option gains, in one plain reason with no `;` in it, since a reader splits `for:` from `against:` at the first `;`; `against:` has the meaning `cost:` had. The form and its rules are in contract §11, *Decision follow-ups*, `review-ticket`'s *Decision follow-ups* bullet, `pr-feedback`'s deferrals, `work-ticket`'s decision declines and follow-ups, the `auto-review` and `auto-work` agents, `follow-up-record.md`, and the README, and the contract's example gives each of its three options a `for:`.
+- The length limit for a decision item is now under 1000 characters, on one line; the gate keeps the first 2000 (it kept 600 before). When an item runs long, the reviewer shortens the problem and the reasons first, never the letters or the `Recommended:` part.
+- Step 6 files a decision follow-up from an item in the new form as written: each option's `for:` and `against:` are the item's. An unfiled item carried over from an earlier run in the older `(cost: ...)` form keeps the older rule: the cost is the option's `against:`, the recommended option's `for:` is the `Recommended:` reason, any other option gets `(against: <cost>)` only, and Step 6 never invents a `for:`.
+
 ## [4.2.2] - 2026-12-13
 
 ### Fixed

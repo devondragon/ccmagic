@@ -4736,27 +4736,34 @@ decision_shape() {
 }
 
 # A `needs a decision:` follow-up carries concrete lettered options, each with
-# its cost, and a recommendation, in the one-line form an external merge gate
-# reads, so the gate shows the owner those options and its auto-decide can
-# answer.
+# a reason for it (`for:`) and its cost (`against:`), and a recommendation, in
+# the one-line form an external merge gate reads, so the gate shows the owner
+# those options with a pro and a con for each and its auto-decide can answer.
 # shellcheck disable=SC2016 # literal backticks in the markdown being matched
 skills_decision_follow_up_form() {
   local c=$ROOT/skills/auto-ticket/autonomous-contract.md r=$ROOT/skills/review-ticket/SKILL.md missing='' ex form
-  form='`needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (cost: {cost}). B: {option} (cost: {cost}). Recommended: {letter}. {why, in one sentence}`'
+  form='`needs a decision: [{severity}] {file}:{line} {the problem, in one sentence}. A: {option} (for: {reason}; against: {cost}). B: {option} (for: {reason}; against: {cost}). Recommended: {letter}. {why, in one sentence}`'
   # The one form, word for word, in the contract and the review step; pr-feedback's without the severity.
   section "$c" '^## 11\. Finding policy' '^## 12' | qgrep -F "$form" || missing+=" contract:form"
   grep -F '**Decision follow-ups**' "$r" | qgrep -F "$form" || missing+=" review:form"
   qgrep -F "${form/\[\{severity\}\] /}" "$ROOT/skills/pr-feedback/SKILL.md" || missing+=" feedback:form"
-  qgrep -F 'lettered options `A:` and `B:` each with `(cost: ...)`, and `Recommended: {letter}. {why}`' "$ROOT/agents/auto-review.md" || missing+=" agent:form"
+  qgrep -F 'lettered options `A:` and `B:` each with `(for: ...; against: ...)`, and `Recommended: {letter}. {why}`' "$ROOT/agents/auto-review.md" || missing+=" agent:form"
   qgrep -F 'The gate builds its decision question from that text alone' "$ROOT/skills/auto-ticket/follow-up-record.md" || missing+=" record:gate"
+  qgrep -F '`A:` and `B:` options each with `(for: ...; against: ...)`' "$ROOT/skills/auto-ticket/follow-up-record.md" || missing+=" record:form"
+  qgrep -F 'lettered options each with `(for: ...; against: ...)`' "$ROOT/agents/auto-work.md" || missing+=" auto-work:for-against"
+  qgrep -F 'A: {option} (for: {reason}; against: {cost}). B: {option} (for: {reason}; against: {cost}). Recommended: A. {why}' "$ROOT/README.md" || missing+=" readme:form"
   qgrep -F 'When the item gives its options and recommendation (contract §11, *Decision follow-ups*), use those' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:filed"
   qgrep -F 'in the §11 *Decision follow-ups* form' "$c" || missing+=" contract:file_followup"
   # The work step: a fix pass's decision decline and its own decision items (review of PR #134, item 1).
-  qgrep -F 'for a `needs a decision` decline, `{why}` is the problem, the lettered options each with `(cost: ...)`, and `Recommended: {letter}. {why}`' "$ROOT/skills/work-ticket/SKILL.md" || missing+=" work:decline"
+  qgrep -F 'for a `needs a decision` decline, `{why}` is the problem, the lettered options each with `(for: ...; against: ...)`, and `Recommended: {letter}. {why}`' "$ROOT/skills/work-ticket/SKILL.md" || missing+=" work:decline"
   qgrep -F "${form/\[\{severity\}\] /}" "$ROOT/skills/work-ticket/SKILL.md" || missing+=" work:form"
   qgrep -F 'not as a sentence ending in "needs a human decision"' "$ROOT/skills/work-ticket/SKILL.md" || missing+=" work:no-sentence"
   qgrep -F 'including a fix pass'"'"'s `declined: needs a decision:` reason' "$ROOT/agents/auto-work.md" || missing+=" auto-work:form"
-  # Step 6 takes for: only from the item (item 7).
+  # Step 6 copies for: and against: from an item in the current form, and
+  # keeps the older rule for a carried-over item in the (cost: ...) form:
+  # for: only from the item (item 7).
+  qgrep -F 'In the current form each option reads `(for: {reason}; against: {cost})`, and each option'"'"'s `for:` and `against:` are the item'"'"'s.' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:for-against"
+  qgrep -F 'An item still in the older form, where each option reads `(cost: {cost})` (an unfiled item carried over from an earlier run), keeps the older rule' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:older-form"
   qgrep -F 'the recommended option'"'"'s `for:` is the `Recommended:` reason' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:for-rec"
   qgrep -F 'Never invent a `for:`.' "$ROOT/skills/auto-ticket/SKILL.md" || missing+=" auto:no-invented-for"
   # The release: both manifests carry one version, at least 3.35.0.
@@ -4764,11 +4771,15 @@ skills_decision_follow_up_form() {
   pv=$(jq -r '.version // "null"' "$ROOT/.claude-plugin/plugin.json"); mv=$(jq -r '.plugins[0].version // "null"' "$ROOT/.claude-plugin/marketplace.json")
   [ "$pv" != null ] && [ "$pv" = "$mv" ] || missing+=" version-mismatch:$pv/$mv"
   # The rules the gate's parser depends on.
-  for k in 'never "make the change" or "keep the current behavior" alone' 'keep the item under 500 characters' 'the word "recommend" only in the `Recommended:` part' \
+  for k in 'never "make the change" or "keep the current behavior" alone' 'keep the item on one line and under 1000 characters (a merge gate may keep only the first 2000)' \
+    'shortening the problem and the reasons first, never the letters or the `Recommended:` part' 'every option carries both `for:`, what choosing it gains' \
+    'since a reader splits `for:` from `against:` at the first `;`' 'and `against:`, what choosing it costs' 'the word "recommend" only in the `Recommended:` part' \
     'with `C:` and `D:` only for real extra options and never `E:` or later' 'a merge gate may read any capital A to F after the start, a space, `(`, `;`, or `,`' 'not `plan B: slower` or `see (B) above`'; do
     grep -F '**Decision follow-ups**' "$r" | qgrep -F "$k" || missing+=" review:rule[$k]"
   done
-  for k in '"Make the change", "fix it", or "keep the current behavior" alone is not an option' 'under 500 characters (a merge gate may keep only the first 600)' \
+  for k in '"Make the change", "fix it", or "keep the current behavior" alone is not an option' 'under 1000 characters (a merge gate may keep only the first 2000)' \
+    'Every option carries both `for:` and `against:`.' '`for:` says what choosing the option gains: one plain reason, with no `;` in it, since a reader splits `for:` from `against:` at the first `;`.' \
+    '`against:` says what choosing it costs' 'shorten the problem and the reasons first, never the letters or the `Recommended:` part' \
     'A reader such as a merge gate reads any capital A to F that follows the start of the text, a space, `(`, `;`, or `,` (with an optional `(` before the letter) and is followed by `)` or `:` and a space as an option marker' \
     '(`plan B is slower`, not `plan B: slower` or `see (B) above`)' 'Add `C:` and `D:` only for real extra options, never `E:` or later.' 'writes `{why}` the same way'; do
     section "$c" '^## 11\. Finding policy' '^## 12' | qgrep -F "$k" || missing+=" contract:rule[$k]"
@@ -4779,17 +4790,34 @@ skills_decision_follow_up_form() {
     section "$ROOT/CHANGELOG.md" '^## \[3\.35\.0\]' '^## \[3\.34\.0\]' | qgrep -F "$k" || missing+=" changelog[$k]"
   done
   [ "$(printf '%s\n' 3.35.0 "$pv" | sort -V | head -1)" = 3.35.0 ] || missing+=" version-old:$pv"
-  # The contract's example is one line under 500 characters that the gate reads
-  # as a question with three options, each with its cost, and a recommendation.
+  # 4.3.0 adds for: to each option, and its install order: the gate that reads
+  # for: and against: from an option first.
+  for k in 'A: {option} (for: {reason}; against: {cost}). B: {option} (for: {reason}; against: {cost})' 'a pro and a con for each option' \
+    'under 1000 characters' 'keeps the first 2000' 'each option'"'"'s `for:` and `against:` are the item'"'"'s' 'never invents a `for:`' \
+    'only after the external merge gate version that reads `for:` and `against:` from a finding'"'"'s options is deployed' 'cuts each option at 300 characters, its reasons included'; do
+    section "$ROOT/CHANGELOG.md" '^## \[4\.3\.0\] - 2026-12-13' '^## \[4\.2\.2\]' | qgrep -F "$k" || missing+=" changelog-4.3.0[$k]"
+  done
+  [ "$(printf '%s\n' 4.3.0 "$pv" | sort -V | head -1)" = 4.3.0 ] || missing+=" version-old-4.3.0:$pv"
+  # The contract's example is one line under 1000 characters that the gate reads
+  # as a question with three options, each with its for: and against:, and a
+  # recommendation.
   ex=$(section "$c" '^\*\*Decision follow-ups\.\*\*' '^\*\*The review verdict' | awk '/^```text$/ { inb = 1; next } inb && /^```$/ { exit } inb')
   [ "$(printf '%s\n' "$ex" | wc -l | tr -d ' ')" = 1 ] || missing+=" example:lines"
-  [ "${#ex}" -lt 500 ] || missing+=" example:length:${#ex}"
+  [ "${#ex}" -lt 1000 ] || missing+=" example:length:${#ex}"
+  # Each option the gate reads ends with its for: reason and its against: cost,
+  # with no `;` inside the reason.
+  local opt n=0 shape='^[A-D]: .+ \(for: [^;]+; against: [^;]+\)$'
+  while IFS= read -r opt; do
+    n=$((n + 1))
+    [[ $opt =~ $shape ]] || missing+=" example:option-shape[$opt]"
+  done < <(decision_shape "$ex" | grep -E '^[A-F]: ')
+  [ "$n" = 3 ] || missing+=" example:options:$n"
   check "${missing# }
 $(decision_shape "$ex")" "
 [Medium] src/api/index.ts:40 Every API request reloads the whole search index from disk.
-A: cache the index per process and reload it when the file changes (cost: about 40 lines and a file watcher)
-B: keep reloading on each request (cost: about 200 ms per request)
-C: build the index once at startup and require a restart after edits (cost: stale results until a restart)
+A: cache the index per process and reload it when the file changes (for: requests skip the disk read; against: about 40 lines and a file watcher)
+B: keep reloading on each request (for: no new code; against: about 200 ms per request)
+C: build the index once at startup and require a restart after edits (for: the least code that ends the reload; against: stale results until a restart)
 Recommended: A"
 }
 
@@ -4816,6 +4844,11 @@ Recommended: none"
 A: keep the backoff recommended a while ago (cost: none)
 B: drop it (cost: load)
 Recommended: B"
+  # An option in the current form keeps its for: and against: in one parenthesis.
+  check "$(decision_shape 'needs a decision: [Low] src/a.ts:3 Retry on 503? A: keep the backoff (for: spreads the load; against: slower recovery). B: drop it (for: faster recovery; against: bursts on restart). Recommended: A. Bursts hurt more.')" "[Low] src/a.ts:3 Retry on 503?
+A: keep the backoff (for: spreads the load; against: slower recovery)
+B: drop it (for: faster recovery; against: bursts on restart)
+Recommended: A"
 }
 
 # ---- ccm-followup-check (issue 112) -----------------------------------------

@@ -31,7 +31,7 @@ follow_ups: [<any tickets or deferrals noted>]
 requested_state: <In Review on done; omit on needs-human and on a fix pass>
 ```
 
-A `follow_ups:` item that needs an owner's choice, including a fix pass's `declined: needs a decision:` reason, names the problem, lettered options each with `(cost: ...)`, and `Recommended: {letter}. {why}`, in contract §11's *Decision follow-ups* form, as the preloaded work-ticket says.
+A `follow_ups:` item that needs an owner's choice, including a fix pass's `declined: needs a decision:` reason, names the problem, lettered options each with `(for: ...; against: ...)`, and `Recommended: {letter}. {why}`, in contract §11's *Decision follow-ups* form, as the preloaded work-ticket says.
 
 **Extensions.** When the grounding block has an `extensions:` section, follow the preloaded work-ticket's **Extension point** lines: at each one, read that section of each listed extension's `work-ticket` addendum and follow it (contract §10). Add to the handshake, right after `follow_ups:`, any line an addendum's handshake section asks for.
 
