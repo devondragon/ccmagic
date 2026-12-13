@@ -541,6 +541,10 @@ if [ -s "$scratch/hits" ]; then
   fail delta-collision "$(collision_detail "$scratch/hits")" "$A$F" "$(jq -c '{collisions: .}' <<<"$(collisions_json "$scratch/hits")")"
 fi
 
+# strip_purpose: the spec on stdin with the body of its ## Purpose section
+# removed (the heading stays), so two specs that differ only there compare equal.
+strip_purpose() { awk '/^## Purpose[[:space:]]*$/ { print; skip = 1; next } skip && /^## / { skip = 0 } !skip'; }
+
 # delta-not-applied: replay the archive on the merge base's OpenSpec tree.
 command -v openspec >/dev/null 2>&1 || unreadable "the openspec CLI is not on PATH, and delta-not-applied replays openspec archive"
 replay=$scratch/replay
@@ -568,6 +572,14 @@ while IFS= read -r cap; do
     ! grep -q '^## Purpose[[:space:]]*$' "$scratch/delta-cap.md" && grep -q '^## Purpose[[:space:]]*$' "$scratch/side.md"; then
     fail delta-not-applied "$main creates capability $cap, and its delta $delta_spec has no ## Purpose section, so openspec archive writes a placeholder Purpose and the spec on the branch, whose Purpose was written after the archive, does not match; copy the ## Purpose section of $main into $delta_spec, above ## ADDED Requirements, and leave $main as it is" "$delta_spec"
   fi
-  fail delta-not-applied "$main on the branch is not the result of archiving $A$F on the merge base's specs; restore it with reopen and archive again" "$main"
+  # An existing capability whose Purpose was edited after the archive: openspec
+  # archive keeps the base's Purpose whatever the delta says, so a Purpose change
+  # can only be made in the spec itself. Accept a difference confined to the
+  # body of the ## Purpose section.
+  if ! grep -qx "$cap" "$scratch/created" &&
+    cmp -s <(strip_purpose <"$replay/$main") <(strip_purpose <"$scratch/side.md"); then
+    continue
+  fi
+  fail delta-not-applied "$main on the branch is not the result of archiving $A$F on the merge base's specs; restore it with reopen and archive again (an edit to the ## Purpose section alone is accepted)" "$main"
 done <"$scratch/caps"
 result true "" ""

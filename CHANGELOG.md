@@ -2,6 +2,12 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.2] - 2026-12-13
+
+### Fixed
+
+- `ccm-spec-delta scope` accepts an edit to the `## Purpose` section of a capability that already exists. `openspec archive` keeps the base's Purpose whatever a delta says, so the only way to change an existing capability's Purpose is to edit the main spec after the archive, and the `delta-not-applied` replay refused that. A difference anywhere else in the spec still fails, and a new capability still needs its Purpose in the delta. The work-ticket skill's spec-delta procedure says how to change a Purpose.
+
 ## [4.2.1] - 2026-12-12
 
 ### Fixed

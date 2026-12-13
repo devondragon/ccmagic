@@ -5950,6 +5950,23 @@ specdelta_scope_new_capability_purpose() {
   check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-not-applied,$spec"
 }
 
+specdelta_scope_existing_purpose_edit() {
+  need_openspec || return 0
+  sd_repo
+  sd_archive
+  local spec=openspec/specs/counting/spec.md purpose='Counting tallies events per account, including the session cap.'
+  grep -q '^## Purpose[[:space:]]*$' "$spec" || { echo "    the fixture spec has no Purpose section"; return 1; }
+  awk -v p="$purpose" 'f == 1 && NF { print p; f = 2; next } { print } /^## Purpose[[:space:]]*$/ && !f { f = 1 }' "$spec" >"$T/spec" && cp "$T/spec" "$spec"
+  grep -qxF "$purpose" "$spec" || { echo "    the Purpose line was not replaced"; return 1; }
+  gcommit 'docs: counting purpose'
+  sd scope ENG-12 main
+  check "$RC,$(jqval .pass)" "0,true"
+  # A difference outside the Purpose section still fails.
+  echo 'hand edit' >>"$spec"
+  sd scope --worktree ENG-12 main
+  check "$RC,$(jqval .rule),$(jqval .file)" "1,delta-not-applied,$spec"
+}
+
 specdelta_scope_file_rules() {
   need_openspec || return 0
   sd_repo
