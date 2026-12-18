@@ -26,12 +26,13 @@ The script prints JSON with one entry in `passes`. Act on its `status`:
 | `empty` | `Codex returned no findings — continuing.` | `completed — 0 findings` |
 | `timed-out` | `Codex timed out after 5 minutes — continuing without Codex findings.` | `timed out` |
 | `auth-failed` | `Codex authentication failed. Run 'codex login' to authenticate.` | `auth failed` |
+| `usage-error` | `Codex did not run: <reason>` (the CLI refused its command line; `reason` is its first stderr line) | `did not run: <reason>` |
 | `failed` | `Codex failed (exit N) — continuing without Codex findings.` (N is `exit_code`) | `failed (exit N)` |
 | `unavailable` | the `reason` field; for a missing CLI add `Install: npm install -g @openai/codex`, for a missing timeout binary add `brew install coreutils` | `unavailable` |
 
 Every status other than `findings` continues the review with Explore agent findings only. `unavailable` is informational, not an error. If the script itself exits 3 or 4, record Codex as `failed` with the error it printed and continue.
 
-Record the outcome in the report as `Codex: findings | completed — 0 findings | timed out | unparseable | unavailable | auth failed | failed (exit N)` so a reader can tell a genuinely clean cross-model pass from one that never ran.
+Record the outcome in the report as `Codex: findings | completed — 0 findings | timed out | unparseable | unavailable | auth failed | did not run: <reason> | failed (exit N)` so a reader can tell a genuinely clean cross-model pass from one that never ran.
 
 ## Processing Codex output
 

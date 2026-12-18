@@ -3909,7 +3909,11 @@ extreview_findings_and_empty() {
   grep -q "unauthorized deletion" "$(pass_field codex security output_file)"
   [ -f "$(jqval .run_dir)/result.json" ]
   # The dimension pass feeds codex the prompt then the diff on stdin.
-  check "$(command cat "$T/codex.args" | tr '\n' ' ')" "--model gpt-5.3-codex --full-auto exec - "
+  # The flags codex-cli 0.177 and later accept: no --full-auto. No --model
+  # either, so Codex uses the model in its own config.
+  check "$(command cat "$T/codex.args" | tr '\n' ' ')" \
+    "exec -C $(git rev-parse --show-toplevel) -s read-only - "
+  check "$(pass_field codex security model)" "null"
   grep -q "SECURITY VULNERABILITIES ONLY" "$T/codex.stdin"
   grep -q '^+rm -rf' "$T/codex.stdin"
   # Gemini gets the prompt alone, as an argument.
@@ -3946,6 +3950,19 @@ extreview_bare_auth_word_is_plain_failure() {
   seed_cli codex 'echo "auth config parse error at login.toml" >&2; exit 2'
   run "$BIN/ccm-external-review" --tools codex --dimensions adversarial
   check "$RC,$(pass_field codex adversarial status),$(pass_field codex adversarial exit_code)" "0,failed,2"
+  check "$(pass_field codex adversarial reason)" "null"
+}
+
+extreview_usage_error_reported() {
+  seed_ext_branch
+  # What codex-cli 0.177.4 printed for --full-auto. No retry: a rejected
+  # command line is not a refused model, even when --model was given.
+  # shellcheck disable=SC2016 # the stub expands $*
+  seed_cli codex 'echo "$*" >>"'"$T"'/calls"; printf "\nerror: unexpected argument '"'"'--full-auto'"'"' found\n\nUsage: codex [OPTIONS] [PROMPT]\n" >&2; exit 2'
+  run "$BIN/ccm-external-review" --tools codex --dimensions security --model old-model
+  check "$RC,$(pass_field codex security status),$(pass_field codex security exit_code)" "0,usage-error,2"
+  check "$(pass_field codex security reason)" "error: unexpected argument '--full-auto' found"
+  check "$(wc -l <"$T/calls" | tr -d ' ')" "1"
 }
 
 extreview_hang_times_out() {
@@ -4007,10 +4024,21 @@ extreview_no_timeout_binary_skips() {
 
 extreview_model_fallback() {
   seed_ext_branch
-  # shellcheck disable=SC2016 # the stub expands $2
-  seed_cli codex 'case "$2" in gpt-5.3-codex) echo "Error: model not found" >&2; exit 1 ;; esac; echo "| High | 90 | a | b | c | d | e |"'
-  run "$BIN/ccm-external-review" --tools codex --dimensions correctness
-  check "$(pass_field codex correctness status),$(pass_field codex correctness model)" "findings,gpt-5-codex"
+  # shellcheck disable=SC2016 # the stub expands $*
+  seed_cli codex 'case " $* " in *" --model old-model "*) echo "Error: model not found" >&2; exit 1 ;; esac; echo "| High | 90 | a | b | c | d | e |"'
+  run "$BIN/ccm-external-review" --tools codex --dimensions correctness --model old-model --fallback-model new-model
+  check "$(pass_field codex correctness status),$(pass_field codex correctness model)" "findings,new-model"
+}
+
+extreview_refused_model_falls_back_to_configured() {
+  seed_ext_branch
+  # What a ChatGPT-account login says about an API-only model. With no
+  # --fallback-model, the retry drops --model and Codex uses its own config.
+  # shellcheck disable=SC2016 # the stub expands $*
+  seed_cli codex 'case " $* " in *" --model "*) echo "ERROR: The '"'"'old-model'"'"' model is not supported when using Codex with a ChatGPT account." >&2; exit 1 ;; esac; echo "| High | 90 | a | b | c | d | e |"'
+  run "$BIN/ccm-external-review" --tools codex --dimensions correctness --model old-model
+  check "$(pass_field codex correctness status),$(pass_field codex correctness model)" "findings,null"
+  check "$(command cat "$T/codex.args" | tr '\n' ' ')" "exec -C $(git rev-parse --show-toplevel) -s read-only - "
 }
 
 extreview_full_mode_runs_per_module() {
