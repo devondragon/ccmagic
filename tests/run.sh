@@ -3955,10 +3955,12 @@ extreview_bare_auth_word_is_plain_failure() {
 
 extreview_usage_error_reported() {
   seed_ext_branch
-  # What codex-cli 0.177.4 printed for --full-auto. No retry: a rejected
-  # command line is not a refused model, even when --model was given.
+  # What codex-cli 0.177.4 printed for --full-auto, after a warning that
+  # says "not supported". No retry: a rejected command line is not a
+  # refused model, even when --model was given. The reason is the error
+  # line, not the warning ahead of it.
   # shellcheck disable=SC2016 # the stub expands $*
-  seed_cli codex 'echo "$*" >>"'"$T"'/calls"; printf "\nerror: unexpected argument '"'"'--full-auto'"'"' found\n\nUsage: codex [OPTIONS] [PROMPT]\n" >&2; exit 2'
+  seed_cli codex 'echo "$*" >>"'"$T"'/calls"; printf "warning: sandbox not supported here\nerror: unexpected argument '"'"'--full-auto'"'"' found\n\nUsage: codex [OPTIONS] [PROMPT]\n" >&2; exit 2'
   run "$BIN/ccm-external-review" --tools codex --dimensions security --model old-model
   check "$RC,$(pass_field codex security status),$(pass_field codex security exit_code)" "0,usage-error,2"
   check "$(pass_field codex security reason)" "error: unexpected argument '--full-auto' found"
@@ -4028,6 +4030,17 @@ extreview_model_fallback() {
   seed_cli codex 'case " $* " in *" --model old-model "*) echo "Error: model not found" >&2; exit 1 ;; esac; echo "| High | 90 | a | b | c | d | e |"'
   run "$BIN/ccm-external-review" --tools codex --dimensions correctness --model old-model --fallback-model new-model
   check "$(pass_field codex correctness status),$(pass_field codex correctness model)" "findings,new-model"
+}
+
+extreview_failed_fallback_is_classified() {
+  seed_ext_branch
+  # The primary model is refused, then the fallback hits an auth error: two
+  # calls, and the pass reports the fallback's model and exit status.
+  # shellcheck disable=SC2016 # the stub expands $*
+  seed_cli codex 'echo "$*" >>"'"$T"'/calls"; case " $* " in *" --model old-model "*) echo "Error: model not found" >&2; exit 1 ;; esac; echo "Error: Not logged in. Please run codex login." >&2; exit 3'
+  run "$BIN/ccm-external-review" --tools codex --dimensions correctness --model old-model --fallback-model new-model
+  check "$(pass_field codex correctness status),$(pass_field codex correctness exit_code),$(pass_field codex correctness model)" "auth-failed,3,new-model"
+  check "$(wc -l <"$T/calls" | tr -d ' ')" "2"
 }
 
 extreview_refused_model_falls_back_to_configured() {

@@ -22,7 +22,8 @@
 #   --model         Codex model for dimension passes (default: none, so Codex
 #                   uses the model in its own config.toml)
 #   --fallback-model  retried once when --model is refused (default: none,
-#                   the retry runs with Codex's configured model)
+#                   the retry runs with Codex's configured model). Used only
+#                   with --model: a refused configured model is not retried.
 #   --gemini-model  Gemini model (default gemini-2.5-pro)
 #   --timeout       per-pass deadline in seconds (default 300)
 #   --max-parallel  concurrent CLI calls (default 4)
@@ -303,7 +304,7 @@ while [ $# -gt 0 ]; do
     --max-parallel) need "$1" "${2:-}"; max_parallel=$2; shift ;;
     --print-prompt) need "$1" "${2:-}"; print_prompt=$2; shift ;;
     --check) check=true ;;
-    -h|--help) sed -n '2,92p' "$0"; exit 0 ;; # through the exit codes
+    -h|--help) sed -n '2,93p' "$0"; exit 0 ;; # through the exit codes
     *) usage_err "unknown argument $1" ;;
   esac
   shift
@@ -449,6 +450,12 @@ codex_dimension() {
   bounded codex exec ${margs[@]+"${margs[@]}"} -C "$root" -s read-only - <"$2" >"$3" 2>"$4"
 }
 
+# rejected_line RC ERR: print the line in which the CLI refused its command
+# line (exit 2 and a clap usage error), and fail when it did not.
+rejected_line() {
+  [ "$1" -eq 2 ] && grep -m1 -E '^(error: unexpected argument|Usage: )' "$2"
+}
+
 run_pass() {
   local name=$1 tool=$2 dim=$3 mode_=$4
   local in=$run_dir/$name.in out=$run_dir/$name.out err=$run_dir/$name.err rc
@@ -471,8 +478,9 @@ run_pass() {
     local m=$model
     codex_dimension "$m" "$in" "$out" "$err"
     rc=$?
+    # A rejected command line is not a refused model: keep its diagnostic.
     if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && [ -n "$m" ] &&
-      [ "$m" != "$fallback_model" ] &&
+      [ "$m" != "$fallback_model" ] && ! rejected_line "$rc" "$err" >/dev/null &&
       grep -Eqi 'model not found|not available|not supported|permission denied' "$out" "$err"; then
       m=$fallback_model
       codex_dimension "$m" "$in" "$out" "$err"
@@ -497,7 +505,7 @@ classify() {
       fi ;;
     124|137) echo timed-out ;;
     *)
-      if [ "$rc" -eq 2 ] && grep -Eq '^(error: unexpected argument|Usage: )' "$err"; then
+      if rejected_line "$rc" "$err" >/dev/null; then
         echo usage-error
       elif grep -Eqi 'not logged in|unauthorized|authentication failed|run codex login' "$out" "$err"; then
         echo auth-failed
@@ -555,7 +563,7 @@ for i in "${!names[@]}"; do
   used_model=""
   [ -f "$run_dir/$name.model" ] && used_model=$(command cat "$run_dir/$name.model")
   why=""
-  [ "$status" = usage-error ] && why=$(grep -m1 '[^[:space:]]' "$run_dir/$name.err" || true)
+  [ "$status" = usage-error ] && why=$(rejected_line "$rc" "$run_dir/$name.err" || true)
   results+=("$(jq -n --argjson b "$base_obj" --arg s "$status" --argjson rc "$rc" \
     --arg o "$run_dir/$name.out" --arg e "$run_dir/$name.err" --arg m "$used_model" --arg r "$why" \
     '$b + (if $m == "" then {} else {model: $m} end)
