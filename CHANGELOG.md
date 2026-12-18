@@ -2,6 +2,18 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.1] - 2026-12-16
+
+### Fixed
+
+- `ccm-external-review` runs the Codex dimension passes again on codex-cli 0.177 and later, which no longer accept `--full-auto`. Every dimension pass exited 2 with `error: unexpected argument '--full-auto' found`, so `/ccmagic:codex-review` finished with no Codex results. The call is now `codex exec --model M -C <repo root> -s read-only -`, the same sandbox the adversarial pass already used. `-C` points Codex at the repository root, where full mode's repo-relative file lists resolve.
+- A pass whose CLI refuses its command line (exit 2 with a `error: unexpected argument` or `Usage: ` line on stderr) now gets the status `usage-error`, with that first stderr line in `reason`. It used to read as `failed (exit 2)`. `/ccmagic:codex-review` and `/ccmagic:review` report it as `did not run: <reason>` on the Coverage line, so a CLI that never reviewed anything is distinct from one that failed partway.
+- `ccm-external-review --help` prints the last exit code (`4  usage error`), which it used to cut off.
+
+### Changed
+
+- Codex dimension passes no longer name a model by default: without `--model`, Codex uses the model in its own `config.toml`. The old defaults, `gpt-5.3-codex` with `gpt-5-codex` as the fallback, are both refused with "not supported when using Codex with a ChatGPT account", so on a ChatGPT login every dimension pass failed even after the `--full-auto` fix. `--model` and `--fallback-model` still work. A refused `--model` is now retried once with Codex's configured model when no `--fallback-model` is given, and "not supported" joins the errors that count as a refused model. A pass's `model` field is absent when Codex used its configured model.
+
 ## [4.3.0] - 2026-12-13
 
 Install this release only after the external merge gate version that reads `for:` and `against:` from a finding's options is deployed. An older version of the gate still shows the item's options and recommendation, but it cuts each option at 300 characters, its reasons included, so a long option loses the end of its `against:` cost.

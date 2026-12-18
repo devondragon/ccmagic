@@ -22,7 +22,7 @@ Parse `$ARGUMENTS`:
 | `branch` | `branch` | Explicit branch diff |
 | `full` | `full` | Full codebase — module-aware chunking |
 | `<number>` | `pr` | Review PR by number |
-| `--model MODEL` | *(modifier)* | Codex model (default: `gpt-5.3-codex`, fallback: `gpt-5-codex`) |
+| `--model MODEL` | *(modifier)* | Codex model (default: the model in Codex's own `config.toml`) |
 | `--focus DIM` | *(modifier)* | Run only one dimension: `security`, `architecture`, `correctness`, `errors`, `tests`, `deps` |
 | `--threshold N` | *(modifier)* | Confidence threshold, default 80 |
 
@@ -172,7 +172,7 @@ One call runs every selected dimension through every available tool (Step 1), in
 ```
 
 - `--tools`: only the tools Step 1 reported available (`codex`, `gemini`, or both).
-- `--model`: the `--model` argument, if given. The script defaults to `gpt-5.3-codex` and retries a pass once with `gpt-5-codex` when the primary model is refused ("model not found", "not available", "permission denied").
+- `--model`: the `--model` argument, if given. Without it, Codex uses the model in its own `config.toml`; which models an account may use differs between ChatGPT and API-key logins, so the script names none by default. When a given model is refused ("model not found", "not available", "not supported", "permission denied"), the script retries the pass once with Codex's configured model.
 - Codex gets the prompt followed by the diff (or, in full mode, `Files to review:` and the module's file list) on stdin. Gemini gets the prompt as its `-p` argument.
 
 Every pass runs under `timeout --kill-after=30 300`, and at most 4 CLI calls run at once, so a run with more than 4 passes takes more than one 5.5-minute window. **Run the call with `run_in_background: true`** and wait for its completion notification. Do not poll the output files or `ps`: these CLIs write nothing until they finish, so an empty file means "still working" as often as "died". The script always exits once every pass has finished or hit its deadline.
@@ -191,6 +191,7 @@ The script prints `{run_dir, mode, base, timeout_seconds, passes: [...]}`, one e
 - `empty` → `completed — 0 findings`, which is a *result*, not a failure.
 - `timed-out` → `timed out`. Record it on the coverage line and continue with the other dimensions.
 - `auth-failed` → `auth failed`.
+- `usage-error` → `did not run: <reason>`. The CLI refused its command line (usually a flag a newer CLI version dropped) and never reviewed anything; `reason` is its first stderr line. If every pass of one CLI has this status, the summary says "Codex did not run" (or "Gemini did not run") with that line.
 - `failed` → `failed (exit N)`, with N from `exit_code`.
 - `unavailable` → `unavailable`, with the `reason`. Never read it as "clean".
 
@@ -250,9 +251,9 @@ Process verdicts:
 
 ## Summary
 - **Scope**: branch changes | full codebase | PR #X
-- **Tools Used**: Codex ({model}) [+ Gemini] + Claude
-- **Dimensions**: [list of passes run — mark any pass whose status was not `findings` or `empty` with that status (`timed out`, `auth failed`, `failed (exit N)`, `unavailable`), never silently omit one]
-- **Coverage**: per external CLI, one of `findings | completed — 0 findings | timed out | unparseable | unavailable | auth failed | failed (exit N)` — e.g. `Codex: findings; Gemini: unavailable`. If every selected dimension ran on every available CLI, say `full`. A dimension left off this line reads as "came back clean", which is exactly the failure this line exists to prevent.
+- **Tools Used**: Codex ({model}, or `configured model` when a pass has no `model` field) [+ Gemini] + Claude
+- **Dimensions**: [list of passes run — mark any pass whose status was not `findings` or `empty` with that status (`timed out`, `auth failed`, `did not run`, `failed (exit N)`, `unavailable`), never silently omit one]
+- **Coverage**: per external CLI, one of `findings | completed — 0 findings | timed out | unparseable | unavailable | auth failed | did not run: <reason> | failed (exit N)` — e.g. `Codex: findings; Gemini: unavailable`. If every selected dimension ran on every available CLI, say `full`. A dimension left off this line reads as "came back clean", which is exactly the failure this line exists to prevent.
 - **Files Analyzed**: N total (M prioritized)
 - **Confidence Threshold**: [threshold]
 - **Convention Sources**: [files loaded or "none"]
