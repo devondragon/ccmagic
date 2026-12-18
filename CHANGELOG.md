@@ -2,7 +2,9 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.3.1] - 2026-12-16
+## [4.4.0] - 2026-12-17
+
+Codex review passes run again on current codex-cli, and by default they use the model in Codex's own `config.toml` instead of a model ccmagic names. That default is a change in behavior, so this is a minor release. It was briefly numbered 4.3.1 on `main` and never tagged.
 
 ### Fixed
 
