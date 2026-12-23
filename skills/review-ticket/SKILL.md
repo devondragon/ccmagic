@@ -37,7 +37,7 @@ Same cascade as `/ccmagic:work-ticket`:
 
    `ccm-context` does not check an argument against the regex. If `ticket_source` is `arg` and the ID neither matches `config.ticket_id_regex` nor has `ticket_kind: integer`, `$1` was not a ticket ID: rerun `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-context"` with no argument, so it parses the branch, and use that output from here on.
 2. If `config.tracker` is `auto` or unset, run the detection cascade:
-   - **Ticket shape:** `tracker_hint` from `ccm-context`: `github` for an integer ID, `linear` or `jira` when a key-shaped ID meets a `ticket_url_base` pointing at that tracker, `linear-or-jira` otherwise.
+   - **Ticket shape:** `tracker_hint` from `ccm-context`: `github` for an integer ID, `linear` or `jira` when a key-shaped ID meets a `ticket_url_base` pointing at that tracker, `linear-or-jira` otherwise. An integer ID settles it when `gh_available` is true: the tracker is GitHub, so skip the rest of this cascade whatever MCP servers are connected, since no Linear or JIRA ID is a bare number.
    - **MCP probe:** Linear MCP — a server available to the session (case-insensitive `mcp__*[Ll]inear*__get_issue`, incl. Cyrus's `mcp__linear__` and a still-connecting server; see contract §7); Atlassian/JIRA MCP (`mcp__*atlassian*__*` or `mcp__*Atlassian*__*`).
    - **CLI probe:** `command -v gh && gh repo view --json nameWithOwner 2>/dev/null`.
    - **Branch hint:** if still ambiguous, prefer whichever tracker `ticket_url_base` points at (`tracker_hint` already applies this to the ticket ID).

@@ -41,7 +41,7 @@ The `ccm-*` scripts are also on the Bash `PATH` while the plugin is enabled. If 
 
 ### 0b. Resolve tracker (cascade — runs when `tracker: auto` or unset)
 
-1. **Ticket shape hint:** read `tracker_hint` from `ccm-context`. `github` (an integer ID such as `42`) leans GitHub when `gh_available` is true. `linear` or `jira` means a key-shaped ID (such as `ENG-123`) whose `ticket_url_base` points at that tracker; `linear-or-jira` means it could be either.
+1. **Ticket shape hint:** read `tracker_hint` from `ccm-context`. `linear` or `jira` means a key-shaped ID (such as `ENG-123`) whose `ticket_url_base` points at that tracker; `linear-or-jira` means it could be either. An integer ID settles it when `gh_available` is true: the tracker is GitHub, so skip the rest of this cascade whatever MCP servers are connected, since no Linear or JIRA ID is a bare number.
 2. **MCP probe:** check which tools are available in the current session.
    - Linear MCP: a Linear MCP **server** available to the session — case-insensitive `mcp__*[Ll]inear*__get_issue` (e.g. `mcp__claude_ai_Linear__get_issue`, `mcp__plugin_linear_linear__get_issue`, or Cyrus's lowercase `mcp__linear__get_issue`), **including a server that is registered but still connecting** (see contract §7 for the full availability rule + load-with-retry).
    - Atlassian/JIRA MCP: any tool matching `mcp__*atlassian*__*` or `mcp__*Atlassian*__*`.

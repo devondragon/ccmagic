@@ -40,7 +40,7 @@ The `--qa` argument always forces the QA path regardless of config.
 
 ### 0b. Resolve tracker (cascade — runs when `tracker: auto` or unset)
 
-1. **Branch hint:** parse the current branch for a ticket ID. Integer-only (e.g. `bugfix/42-...`) suggests GitHub; `[A-Z][A-Z0-9]+-[0-9]+` suggests Linear or JIRA.
+1. **Branch hint:** parse the current branch for a ticket ID. `[A-Z][A-Z0-9]+-[0-9]+` suggests Linear or JIRA. Integer-only (e.g. `bugfix/42-...`) settles it when `gh` works: the tracker is GitHub, so skip the rest of this cascade whatever MCP servers are connected, since no Linear or JIRA ID is a bare number.
 2. **MCP probe:** check available tools.
    - Linear MCP: a server available to the session — case-insensitive `mcp__*[Ll]inear*__get_issue` (incl. Cyrus's `mcp__linear__` and a still-connecting server; see contract §7).
    - Atlassian/JIRA MCP: any tool matching `mcp__*atlassian*__*` or `mcp__*Atlassian*__*`.
@@ -135,6 +135,7 @@ Run the merge gate. It decides these three criteria in code, so do not re-derive
 It exits 0 when the PR may merge and 1 when it may not, and prints JSON:
 
 - `blockers`: each reason the PR can't merge. It covers: the PR isn't `OPEN`; it is `CONFLICTING`, or GitHub still reports `UNKNOWN` mergeability after a few re-reads; CI isn't green; a reviewer's latest review is `CHANGES_REQUESTED`.
+- `can_merge`: whether the signed-in user has write access to the PR's repository (`null` when that can't be read). It doesn't affect the exit code; see *When the user can't merge* in 3e.
 - `warnings`: currently only "no approving review". A PR can proceed without an approval; show the warning.
 - `ci`: the full `ccm-ci-status` result. `ci.status` is `green`, `no-ci` (no workflows and no required checks), `failed`, `pending`, `not-registered` (CI configured but nothing has reported for this commit yet), `conflicting` (nothing has reported and the PR conflicts with its base, so GitHub will not run its `pull_request` workflows; the conflict is already a blocker, so do not wait), or `unreadable`. `ci.checks` lists each check with its bucket, for the report. The script already falls back to the Actions and commit-status APIs when a fine-grained PAT gets HTTP 403 on check runs, so a 403 is never on its own a reason to call CI failed or to ask anyone to look at the checks. Checks an active extension's CI policy lists under `ignore` (the `ci-policy` point, `docs/extensions.md`) are advisory: the script sets them aside, so a listed check that failed or is still running is neither a blocker nor waited on, and lists them in `ci.advisory` for the report. Any unlisted red check is still a blocker. Do not re-judge an advisory check as failing CI.
 
@@ -196,6 +197,8 @@ Reviews:
 Scope:
   {2-3 sentences summarizing whether the changes appear to match the ticket}
 ```
+
+**When the user can't merge** (interactive only; `can_merge` is `false`, as for a contributor to someone else's repository): the report is the end of this skill. Say that a maintainer of {owner/repo} merges the PR, and either that it is ready for them or which blockers the user can still fix, and offer to help with those. Offer no merge or hand-off, don't mention `merge_owner`, and change nothing in the tracker. With `true` or `null`, go on.
 
 **If there are critical blockers** (PR not mergeable, CI failing, changes requested), present them clearly and ask:
 

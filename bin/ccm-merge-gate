@@ -23,7 +23,10 @@
 # every merge in an autonomous run, so the flag cannot let a red PR merge.
 #
 # Exit codes: 0 pass, 1 blocked, 3 cannot read the PR, 4 usage error.
-# Output: {pass, pr, url, base, head, blockers: [..], warnings: [..], ci: {..}}
+# Output: {pass, can_merge, pr, url, base, head, blockers: [..], warnings: [..],
+# ci: {..}}. can_merge is whether the signed-in user has write access to the
+# PR's repository, null when that cannot be read. It is separate from pass,
+# which is about the PR.
 
 set -euo pipefail
 here=$(dirname "${BASH_SOURCE[0]}")
@@ -33,7 +36,7 @@ here=$(dirname "${BASH_SOURCE[0]}")
 pr="" handoff=false
 for a in "$@"; do
   case $a in
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
     --red-ci-handoff) handoff=true ;;
     -*) echo "ccm-merge-gate: unknown flag $a" >&2; exit 4 ;;
     *) pr=${a#\#} ;;
@@ -55,6 +58,15 @@ if [ -z "$view" ]; then
 fi
 pr=$(jq -r .number <<<"$view")
 
+# Asked of the PR's own repository by URL: in a fork's clone, gh's default
+# repository can be the fork, where a contributor is an admin.
+url=$(jq -r '.url // ""' <<<"$view")
+case $(gh repo view "${url%/pull/*}" --json viewerPermission --jq .viewerPermission 2>/dev/null || true) in
+  ADMIN|MAINTAIN|WRITE) can_merge=true ;;
+  TRIAGE|READ) can_merge=false ;;
+  *) can_merge=null ;;
+esac
+
 owner=self
 if [ "$handoff" = true ]; then
   ci=$("$here/ccm-ci-status" "$pr" --attribute) || true
@@ -63,7 +75,7 @@ else
   ci=$("$here/ccm-ci-status" "$pr") || true
 fi
 
-result=$(jq -n --argjson v "$view" --argjson ci "$ci" --arg handoff "$handoff" --arg owner "$owner" '
+result=$(jq -n --argjson v "$view" --argjson ci "$ci" --argjson can_merge "$can_merge" --arg handoff "$handoff" --arg owner "$owner" '
   # The red-CI hand-off: only with the flag, under a merge_owner other than self,
   # on a failed CI whose every counted failure is not attributable to the PR.
   ($handoff == "true" and $ci.status == "failed") as $asked
@@ -86,7 +98,7 @@ result=$(jq -n --argjson v "$view" --argjson ci "$ci" --arg handoff "$handoff" -
       (if ($changes | length) > 0 then "changes requested by " + ($changes | join(", ")) else empty end)
     ] as $blockers
   | {
-      pass: ($blockers | length == 0),
+      pass: ($blockers | length == 0), can_merge: $can_merge,
       pr: $v.number, url: $v.url, base: $v.baseRefName, head: $v.headRefName,
       blockers: $blockers,
       warnings: (if $approvals == 0 then ["no approving review"] else [] end),

@@ -2,6 +2,19 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.0] - 2026-12-22
+
+The ticket skills work for a contributor who has no access to the maintainers' tracker and cannot merge.
+
+### Changed
+
+- With `tracker: auto`, an integer ticket ID (`42`) is always a GitHub issue when `gh` works. It only leaned that way before, so a session with a Linear or JIRA MCP server connected could look the number up there.
+- Interactive `/ccmagic:finish-ticket` ends at its sanity check when the user has no write access to the PR's repository. It says that a maintainer merges the PR and what is left to fix, and offers no merge or hand-off. `/ccmagic:merge` stops the same way. Autonomous runs are unchanged.
+
+### Added
+
+- `ccm-merge-gate` prints `can_merge`: `true` or `false` from the user's permission on the PR's own repository, and `null` when it cannot be read. It does not affect `pass` or the exit code.
+
 ## [4.5.0] - 2026-12-22
 
 An extension that a repository names is now optional for the people who work there. **A runner that relied on the old stop must set `require_extensions: true` in its user-level `~/.claude/ccmagic.local.md` before it takes this release.** Older versions ignore the key, so it can be set first.
