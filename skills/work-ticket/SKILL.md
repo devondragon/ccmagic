@@ -30,7 +30,7 @@ Run:
 "${CLAUDE_PLUGIN_ROOT}/bin/ccm-context" {TICKET-ID}
 ```
 
-It prints JSON with the resolved `config` (project `.claude/ccmagic.local.md` over user `~/.claude/ccmagic.local.md` over built-in defaults), the `ticket_id` from the argument (a leading `#` is stripped), its `ticket_kind` (`integer` or `key`), a `tracker_hint`, `gh_available`, the current `branch`, and `base_branch`. Use those values; do not re-read the config files or re-derive them yourself. If its `extensions.missing` is not empty, stop and name each one: this machine requires the repository's extensions (`require_extensions`) and that one is not installed (`docs/extensions.md`). Never mention an extension listed in `extensions.absent`: it is not installed and not needed here, so go on without it. Relevant `config` keys:
+It prints JSON with the resolved `config` (project `.claude/ccmagic.local.md` over user `~/.claude/ccmagic.local.md` over built-in defaults), the `ticket_id` from the argument (a leading `#` is stripped), its `ticket_kind` (`integer` or `key`), a `tracker_hint`, `gh_available`, the current `branch`, and `base_branch`. Use those values; do not re-read the config files or re-derive them yourself. If its `extensions.missing` is not empty, stop and name each one: either this machine requires the repository's extensions (`require_extensions`) and that one is not installed, or it is installed and broken (`extensions.errors` says how; `docs/extensions.md`). Never mention an extension listed in `extensions.absent`: it is not installed and not needed here, so go on without it. Relevant `config` keys:
 
 - `tracker` (`linear` | `github` | `jira` | `auto`, default `auto`)
 - `ticket_url_base` (for display links)

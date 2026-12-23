@@ -52,6 +52,8 @@ extensions: [example]
 
 `extensions` is read from the base branch's copy whenever the base has one, like `merge_owner`, so a branch cannot turn an extension off for its own run. A named extension that is not registered is skipped: `ccm-context` lists it under `extensions.absent`, the skills go on without it and say nothing, `ccm-ext run` returns no result for it, and `/ccmagic:doctor` has an INFO line. Naming an extension therefore asks nothing of the people who work in the repository, on a public one included. A run without the extension also goes without its rules: no `classify` sections, no addenda, and no CI policy, so a check the policy would ignore counts.
 
+An extension that is registered but broken (an invalid manifest, another `api`, a name that two roots claim) is different, since someone installed it on purpose: it goes under `extensions.missing` and stops the run as described below, on every machine. A broken root whose name cannot be read counts as the named extension when that one is not otherwise registered.
+
 ## Requiring extensions on a runner
 
 A machine whose runs must follow the named extensions' rules, such as an unattended runner behind an external merge gate, sets this in its user-level `~/.claude/ccmagic.local.md`:
@@ -107,7 +109,7 @@ The run record's `ccmagic` object gets the keys an extension's `auto.record` add
 
 ## What ccm-ext trusts
 
-`ccm-ext` runs code from the roots listed in `CCM_EXTENSIONS`. That variable is set by SessionStart hooks, and anything able to add a hook or set the session's environment can already run commands in it, so `ccm-ext` adds no new way in. It does refuse what a mistake or a stale install could cause: a `handlers` or addendum path that is absolute or climbs out of its root with `..`, a handlers file that is missing or not executable, and a name that two registered roots both claim (neither is used, so a named one counts as not installed).
+`ccm-ext` runs code from the roots listed in `CCM_EXTENSIONS`. That variable is set by SessionStart hooks, and anything able to add a hook or set the session's environment can already run commands in it, so `ccm-ext` adds no new way in. It does refuse what a mistake or a stale install could cause: a `handlers` or addendum path that is absolute or climbs out of its root with `..`, a handlers file that is missing or not executable, and a name that two registered roots both claim (neither is used, so a named one counts as broken and stops the run).
 
 ## Versioning
 

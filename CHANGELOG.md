@@ -9,7 +9,7 @@ An extension that a repository names is now optional for the people who work the
 ### Changed
 
 - A named extension that is not installed no longer stops work-ticket, review-ticket, and finish-ticket or parks `/ccmagic:auto-ticket`. The run goes on without the extension's rules and says nothing about it, and `ccm-ci-status` adds no `policy_note`. Before, anyone who used ccmagic in such a repository had to install the extension, even when it was private or served only an unattended runner.
-- `ccm-ext list` and `ccm-context`'s `extensions` report such an extension in a new `absent` list. `missing` now holds only the ones a run must stop on. The extension API is still 1.
+- `ccm-ext list` and `ccm-context`'s `extensions` report such an extension in a new `absent` list. `missing` now holds only the ones a run must stop on: every one that is not installed with `require_extensions: true`, and on any machine one that is installed but broken (an invalid manifest, another `api`, a name two plugins claim). The extension API is still 1.
 - `/ccmagic:doctor` reports a named extension that is not installed as INFO, and as FAIL only with `require_extensions: true`.
 
 ### Added

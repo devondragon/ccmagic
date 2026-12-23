@@ -22,10 +22,12 @@
 #   is an error, and so is a name two registered roots both claim: neither
 #   root is used, and a name in the config then counts as not registered. `active` holds one
 #   object per active extension: {name, root, api, addenda, handshake_keys,
-#   record_keys}, with each addendum as an absolute path. The named extensions
-#   that are not registered are in `missing` under require_extensions: true,
-#   which a run must stop on, else in `absent`, which nothing acts on. Exit 0
-#   when nothing is missing and no manifest has an error, else 3.
+#   record_keys}, with each addendum as an absolute path. A named
+#   extension that is not registered is in `missing`, which a run must stop on,
+#   under require_extensions: true, else in `absent`, which nothing acts on. One
+#   that may be registered and broken (an entry in `errors` has its name, or no
+#   readable name) is in `missing` either way. Exit 0 when nothing is missing
+#   and no manifest has an error, else 3.
 #
 # run POINT: runs `<root>/<handlers> POINT ARG...` for each active extension,
 #   in the order the config names them, with the same stdin (this command's
@@ -103,11 +105,15 @@ list_json() {
                   then {root, name, error: "another registered root also claims this name"} else . end)) as $reg
     | ($reg | map(select(has("error") | not))) as $ok
     | [$req[] | select(. as $n | $ok | map(.name) | index($n) | not)] as $gone
+    # A gone name is not installed, unless a rejected root has that name or has
+    # none that can be read: then it may be installed and broken.
+    | [$gone[] | select(. as $n | any($reg[]; has("error") and (.name == null or .name == $n)))] as $broken
+    | (if $strict then $gone else $broken end) as $stop
     | {required: $req,
        active: [$req[] as $n | $ok[] | select(.name == $n)] | unique_by(.name) | sort_by(.name as $n | $req | index($n)),
        inactive: [$ok[] | select(.name as $n | $req | index($n) | not) | .name] | unique,
-       missing: (if $strict then $gone else [] end),
-       absent: (if $strict then [] else $gone end),
+       missing: $stop,
+       absent: ($gone - $stop),
        errors: [$reg[] | select(has("error"))]}'
 }
 
@@ -160,7 +166,12 @@ case $cmd in
     res=$(printf '%s\n' "${results[@]+"${results[@]}"}" | jq -sc .)
     out=$(jq -nc --arg p "$point" --argjson r "$res" --argjson l "$lst" '
       {point: $p,
-       results: ($r + [$l.missing[] | {extension: ., status: "error", output: null, detail: "required by the config and not installed"}]),
+       results: ($r + [$l.missing[] | . as $n | {extension: $n, status: "error", output: null,
+           detail: (([$l.errors[] | select(.name == $n) | .error][0]) as $e
+                    | ([$l.errors[] | select(.name == null) | .root + ": " + .error][0]) as $u
+                    | if $e then "installed but not usable: " + $e
+                      elif $u then "not installed, or broken (" + $u + ")"
+                      else "required by the config and not installed" end)}]),
        pass: ([$r[] | select(.status == "ok") | .output | objects | select(.pass == false)] | length == 0)}')
     echo "$out"
     if jq -e 'any(.results[]; .status == "error")' <<<"$out" >/dev/null; then exit 3; fi

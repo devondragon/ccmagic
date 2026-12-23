@@ -7182,6 +7182,31 @@ ext_absent_is_ignored_by_default() {
   check "$RC,$(jqc .results),$(jqval .pass)" "0,[],true"
 }
 
+# Installed but unusable is not the same as not installed: someone put it there,
+# so a run stops on it whatever require_extensions says. A rejected root whose
+# name cannot be read could be the named one, so it stops the run too.
+ext_broken_install_stops_without_require() {
+  local bad=$T/bad twin=$T/twin
+  mkdir -p "$bad" "$twin"
+  config 'extensions: [sample]'
+  echo '{"name":"sample","api":2,"handlers":"x"}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '3,["sample"],[]'
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" run check x
+  check "$RC,$(jqval '.results[0].status'),$(jqval '.results[0].detail')" \
+    "3,error,installed but not usable: extension.json has api 2; this ccmagic reads api 1"
+  echo 'not json' >|"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '3,["sample"],[]'
+  cp -R "$EXT_SAMPLE/." "$twin/"
+  CCM_EXTENSIONS=$EXT_SAMPLE:$twin run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '3,["sample"],[]'
+  # Another extension's broken manifest, with a name, says nothing about sample.
+  echo '{"name":"other","api":2,"handlers":"x"}' >|"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$(jqc .missing),$(jqc .absent)" '[],["sample"]'
+}
+
 # Only the user-level file sets require_extensions: a repository cannot turn
 # it on for its contributors, nor a branch turn it off for a runner.
 ext_require_is_read_from_user_config_only() {
@@ -7329,6 +7354,12 @@ INFO other: named in extensions, not installed, and not needed here, so its rule
   check "$(grep '"area":"Extensions"' <<<"$OUT" | jq -r '.level + " " + .message' | sed "s|$EXT_SAMPLE|ROOT|")" \
     "OK sample: active (ROOT)
 FAIL other: named in extensions and not installed; ticket skills refuse to run without it"
+  mkdir -p "$T/bad"
+  echo '{"name":"other","api":2,"handlers":"x"}' >"$T/bad/extension.json"
+  : >|"$CCM_USER_CONFIG"
+  CCM_EXTENSIONS=$EXT_SAMPLE:$T/bad run "$BIN/ccm-doctor" --quick
+  check "$RC,$(grep '"area":"Extensions"' <<<"$OUT" | jq -r 'select(.level == "FAIL") | .message')" \
+    "1,other: named in extensions and may be installed but broken (see the WARN lines); ticket skills refuse to run without it"
 }
 
 # A skill that reads extensions.missing also says to pass over extensions.absent
