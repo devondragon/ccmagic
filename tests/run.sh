@@ -1190,6 +1190,37 @@ merge_gate_passes() {
   check "$(jqval .pass),$RC,$(jqval '.warnings | length')" "true,0,0"
 }
 
+# can_merge says whether the signed-in user may merge, read from the PR's own
+# repository: in a fork's clone, the fork would answer ADMIN.
+merge_gate_reports_who_can_merge() {
+  local perm want
+  for want in ADMIN:true MAINTAIN:true WRITE:true TRIAGE:false READ:false; do
+    perm=${want%%:*}
+    pr_open
+    fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"}]'
+    fx repo-view "{\"nameWithOwner\":\"acme/app\",\"defaultBranchRef\":{\"name\":\"main\"},\"viewerPermission\":\"$perm\"}"
+    run "$BIN/ccm-merge-gate" 7
+    check "$perm:$(jqval .can_merge),$(jqval .pass),$RC" "$want,true,0"
+  done
+  qgrep -F 'repo view https://github.com/acme/app --json viewerPermission' "$GH_FIXTURES/calls.log"
+  # Unreadable is null, never false: nobody is told they cannot merge on a guess.
+  fx repo-view '{"nameWithOwner":"acme/app","defaultBranchRef":{"name":"main"},"viewerPermission":""}'
+  run "$BIN/ccm-merge-gate" 7
+  check "$(jqval .can_merge),$(jqval .pass)" "null,true"
+}
+
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
+skills_work_for_a_contributor() {
+  local s missing=""
+  for s in work-ticket review-ticket finish-ticket; do
+    qgrep -F 'no Linear or JIRA ID is a bare number' "$ROOT/skills/$s/SKILL.md" || missing+=" $s:integer-is-github"
+  done
+  for s in finish-ticket merge; do
+    qgrep -F '`can_merge` is `false`' "$ROOT/skills/$s/SKILL.md" || missing+=" $s:can-merge"
+  done
+  check "$missing" ""
+}
+
 merge_gate_warns_without_approval() {
   pr_open
   fx pr-checks '[{"name":"test","state":"SUCCESS","bucket":"pass"}]'

@@ -2,6 +2,9 @@
 # Active tracker. Options: linear | github | jira | auto
 # - `auto` runs a detection cascade (MCP probe → CLI probe → branch hint → prompt).
 # - Setting this explicitly skips the cascade.
+# - In a public repository whose maintainers use a private tracker, leave this
+#   and ticket_url_base out and set them in your user-level
+#   ~/.claude/ccmagic.local.md: contributors then get GitHub Issues.
 tracker: auto
 
 # Base URL for ticket links. Skills append the ticket ID (or /N for GitHub).
