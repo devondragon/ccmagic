@@ -34,7 +34,8 @@ CCM_CONFIG_DEFAULTS='{
   "validate_test": "",
   "validate_build": "",
   "visual_checklist": "on",
-  "extensions": ""
+  "extensions": "",
+  "require_extensions": "false"
 }'
 
 # Print the frontmatter of a markdown file as a JSON object of string values.
@@ -138,8 +139,17 @@ ccm_project_config_source() {
 # shellcheck disable=SC2034 # used by ccm_config_json below
 CCM_BASE_ONLY_KEYS='["merge_owner", "merge_handoff_state", "extensions"]'
 
+# The keys that describe the machine, not the repository, read from the user
+# file (over the defaults) and ignored in every project config. With
+# require_extensions: true, a named extension that is not installed stops the
+# run. The runner that needs that sets it; a repository cannot turn it on for
+# its contributors, and a branch cannot turn it off for the runner.
+# shellcheck disable=SC2034 # used by ccm_config_json below
+CCM_USER_ONLY_KEYS='["require_extensions"]'
+
 # Print the resolved config as JSON: defaults < user file < project file, with
-# CCM_BASE_ONLY_KEYS from the base branch's copy when it exists.
+# CCM_BASE_ONLY_KEYS from the base branch's copy when it exists and
+# CCM_USER_ONLY_KEYS from the user file alone.
 # CCM_USER_CONFIG and CCM_PROJECT_CONFIG override the paths (used by tests).
 ccm_config_json() {
   local root project user src pj baseref bj='{}'
@@ -163,9 +173,11 @@ ccm_config_json() {
     --argjson b "$bj" \
     --arg has_base "$baseref" \
     --argjson keys "$CCM_BASE_ONLY_KEYS" \
+    --argjson ukeys "$CCM_USER_ONLY_KEYS" \
     '($d + $u + $p) as $all
-     | if $has_base == "" then $all
-       else ($d + $u + $b) as $base | reduce $keys[] as $k ($all; .[$k] = $base[$k]) end'
+     | (if $has_base == "" then $all
+        else ($d + $u + $b) as $base | reduce $keys[] as $k ($all; .[$k] = $base[$k]) end)
+     | ($d + $u) as $user | reduce $ukeys[] as $k (.; .[$k] = $user[$k])'
 }
 
 # Read one resolved config value.

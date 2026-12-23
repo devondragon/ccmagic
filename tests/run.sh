@@ -65,6 +65,9 @@ config() {
   printf -- '---\n%s\n---\n' "$1" >.claude/ccmagic.local.md
 }
 
+# user_config TEXT: the user-level config file (~/.claude/ccmagic.local.md).
+user_config() { printf -- '---\n%s\n---\n' "$1" >|"$CCM_USER_CONFIG"; }
+
 workflows() {
   mkdir -p .github/workflows
   echo 'on: pull_request' >.github/workflows/ci.yml
@@ -7139,7 +7142,7 @@ EXT_SAMPLE=$ROOT/tests/stubs/ext-sample
 
 ext_list_none_named_none_registered() {
   CCM_EXTENSIONS='' run "$BIN/ccm-ext" list
-  check "$RC,$(jqc .)" '0,{"required":[],"active":[],"inactive":[],"missing":[],"errors":[]}'
+  check "$RC,$(jqc .)" '0,{"required":[],"active":[],"inactive":[],"missing":[],"absent":[],"errors":[]}'
 }
 
 ext_registered_but_not_named_is_inactive() {
@@ -7167,7 +7170,61 @@ ext_config_forms() {
   done
 }
 
+# Without require_extensions a named extension that is not installed is
+# reported in `absent` only: nothing stops and no result mentions it.
+ext_absent_is_ignored_by_default() {
+  config 'extensions: [sample, other]'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent),$(jqval '.active[0].name')" '0,[],["other"],sample'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" run check before-work
+  check "$RC,$(jqval '.results | length'),$(jqval '.results[0].extension'),$(jqval .pass)" "0,1,sample,true"
+  CCM_EXTENSIONS='' run "$BIN/ccm-ext" run check before-work
+  check "$RC,$(jqc .results),$(jqval .pass)" "0,[],true"
+}
+
+# Installed but unusable is not the same as not installed: someone put it there,
+# so a run stops on it whatever require_extensions says. A rejected root whose
+# name cannot be read could be the named one, so it stops the run too.
+ext_broken_install_stops_without_require() {
+  local bad=$T/bad twin=$T/twin
+  mkdir -p "$bad" "$twin"
+  config 'extensions: [sample]'
+  echo '{"name":"sample","api":2,"handlers":"x"}' >"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '3,["sample"],[]'
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" run check x
+  check "$RC,$(jqval '.results[0].status'),$(jqval '.results[0].detail')" \
+    "3,error,installed but not usable: extension.json has api 2; this ccmagic reads api 1"
+  echo 'not json' >|"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '3,["sample"],[]'
+  cp -R "$EXT_SAMPLE/." "$twin/"
+  CCM_EXTENSIONS=$EXT_SAMPLE:$twin run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '3,["sample"],[]'
+  # Another extension's broken manifest, with a name, says nothing about sample.
+  echo '{"name":"other","api":2,"handlers":"x"}' >|"$bad/extension.json"
+  CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
+  check "$(jqc .missing),$(jqc .absent)" '[],["sample"]'
+}
+
+# Only the user-level file sets require_extensions: a repository cannot turn
+# it on for its contributors, nor a branch turn it off for a runner.
+ext_require_is_read_from_user_config_only() {
+  config $'extensions: [sample]\nrequire_extensions: true'
+  CCM_EXTENSIONS='' run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '0,[],["sample"]'
+  user_config 'require_extensions: True'
+  config $'extensions: [sample]\nrequire_extensions: false'
+  CCM_EXTENSIONS='' run "$BIN/ccm-ext" list
+  check "$RC,$(jqc .missing),$(jqc .absent)" '3,["sample"],[]'
+  git add -A && g commit -qm cfg
+  git update-ref refs/remotes/origin/main HEAD
+  CCM_EXTENSIONS='' run "$BIN/ccm-context" --offline
+  check "$(jqc .extensions.missing),$(jqval .config.require_extensions)" '["sample"],True'
+}
+
 ext_missing_required_fails_closed() {
+  user_config 'require_extensions: true'
   config 'extensions: [sample, other]'
   CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-ext" list
   check "$RC,$(jqc .missing)" '3,["other"]'
@@ -7212,6 +7269,7 @@ ext_run_check_failure_and_handler_errors() {
 ext_manifest_errors() {
   local bad=$T/bad
   mkdir -p "$bad"
+  user_config 'require_extensions: true'
   config 'extensions: [sample]'
   echo '{"name":"sample","api":2,"handlers":"x"}' >"$bad/extension.json"
   CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
@@ -7227,6 +7285,7 @@ ext_manifest_errors() {
 ext_rejects_paths_outside_the_root_and_duplicate_names() {
   local bad=$T/bad twin=$T/twin
   mkdir -p "$bad" "$twin"
+  user_config 'require_extensions: true'
   config 'extensions: [sample]'
   echo '{"name":"sample","api":1,"handlers":"../../bin/x"}' >"$bad/extension.json"
   CCM_EXTENSIONS=$bad run "$BIN/ccm-ext" list
@@ -7248,7 +7307,10 @@ ext_context_lists_extensions() {
   CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-context" --offline
   check "$RC,$(jqval '.extensions.active[0].name'),$(jqval '.config.extensions')" "0,sample,[sample]"
   CCM_EXTENSIONS='' run "$BIN/ccm-context" --offline
-  check "$RC,$(jqc .extensions.missing)" '0,["sample"]'
+  check "$RC,$(jqc .extensions.missing),$(jqc .extensions.absent)" '0,[],["sample"]'
+  user_config 'require_extensions: true'
+  CCM_EXTENSIONS='' run "$BIN/ccm-context" --offline
+  check "$RC,$(jqc .extensions.missing),$(jqc .extensions.absent)" '0,["sample"],[]'
 }
 
 ext_handshake_accepts_declared_keys_only_when_active() {
@@ -7272,15 +7334,44 @@ ext_ci_policy_from_extension() {
   check "$(jqval .status),$(jqval '.advisory[0].name')" "green,advice"
   CCM_EXTENSIONS=$EXT_SAMPLE SAMPLE_CI_POLICY='{"error":"policy unreadable"}' run "$BIN/ccm-ci-status" 7
   check "$(jqval .status),$(jqval .policy_note)" "failed,ci.ignore not applied: policy unreadable"
+  CCM_EXTENSIONS='' run "$BIN/ccm-ci-status" 7
+  check "$(jqval .status),$(jqval .policy_note)" "failed,null"
+  user_config 'require_extensions: true'
+  CCM_EXTENSIONS='' run "$BIN/ccm-ci-status" 7
+  check "$(jqval .status),$(jqval .policy_note)" "failed,ci.ignore not applied: sample: required by the config and not installed"
 }
 
 ext_doctor_reports_extensions() {
   config 'extensions: [sample, other]'
   CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-doctor" --quick
+  check "$RC" "0"
+  check "$(grep '"area":"Extensions"' <<<"$OUT" | jq -r '.level + " " + .message' | sed "s|$EXT_SAMPLE|ROOT|")" \
+    "OK sample: active (ROOT)
+INFO other: named in extensions, not installed, and not needed here, so its rules are skipped"
+  user_config 'require_extensions: true'
+  CCM_EXTENSIONS=$EXT_SAMPLE run "$BIN/ccm-doctor" --quick
   check "$RC" "1"
   check "$(grep '"area":"Extensions"' <<<"$OUT" | jq -r '.level + " " + .message' | sed "s|$EXT_SAMPLE|ROOT|")" \
     "OK sample: active (ROOT)
 FAIL other: named in extensions and not installed; ticket skills refuse to run without it"
+  mkdir -p "$T/bad"
+  echo '{"name":"other","api":2,"handlers":"x"}' >"$T/bad/extension.json"
+  : >|"$CCM_USER_CONFIG"
+  CCM_EXTENSIONS=$EXT_SAMPLE:$T/bad run "$BIN/ccm-doctor" --quick
+  check "$RC,$(grep '"area":"Extensions"' <<<"$OUT" | jq -r 'select(.level == "FAIL") | .message')" \
+    "1,other: named in extensions and may be installed but broken (see the WARN lines); ticket skills refuse to run without it"
+}
+
+# A skill that reads extensions.missing also says to pass over extensions.absent
+# without a word, so nobody sees a notice about a plugin they don't need.
+# shellcheck disable=SC2016 # literal backticks in the markdown being matched
+skills_absent_extensions_are_not_mentioned() {
+  local s missing=""
+  for s in work-ticket review-ticket finish-ticket auto-ticket; do
+    qgrep -F '`extensions.missing`' "$ROOT/skills/$s/SKILL.md" || missing+=" $s:missing"
+    qgrep -F 'Never mention an extension listed in `extensions.absent`' "$ROOT/skills/$s/SKILL.md" || missing+=" $s:absent"
+  done
+  check "$missing" ""
 }
 
 # Every `Extension point `X`` anchor in a skill is in docs/extensions.md's

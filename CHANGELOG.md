@@ -2,6 +2,20 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.5.0] - 2026-12-22
+
+An extension that a repository names is now optional for the people who work there. **A runner that relied on the old stop must set `require_extensions: true` in its user-level `~/.claude/ccmagic.local.md` before it takes this release.** Older versions ignore the key, so it can be set first.
+
+### Changed
+
+- A named extension that is not installed no longer stops work-ticket, review-ticket, and finish-ticket or parks `/ccmagic:auto-ticket`. The run goes on without the extension's rules and says nothing about it, and `ccm-ci-status` adds no `policy_note`. Before, anyone who used ccmagic in such a repository had to install the extension, even when it was private or served only an unattended runner.
+- `ccm-ext list` and `ccm-context`'s `extensions` report such an extension in a new `absent` list. `missing` now holds only the ones a run must stop on: every one that is not installed with `require_extensions: true`, and on any machine one that is installed but broken (an invalid manifest, another `api`, a name two plugins claim). The extension API is still 1.
+- `/ccmagic:doctor` reports a named extension that is not installed as INFO, and as FAIL only with `require_extensions: true`.
+
+### Added
+
+- `require_extensions` (default `false`), read from the user-level config file only. With `true`, a named extension that is not installed stops the ticket skills and parks an autonomous run, as in 4.0 through 4.4. A project config cannot set it, so a repository cannot turn it on for contributors and a branch cannot turn it off for a runner.
+
 ## [4.4.0] - 2026-12-17
 
 Codex review passes run again on current codex-cli, and by default they use the model in Codex's own `config.toml` instead of a model ccmagic names. That default is a change in behavior, so this is a minor release. It was briefly numbered 4.3.1 on `main` and never tagged.
