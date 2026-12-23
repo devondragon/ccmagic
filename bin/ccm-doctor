@@ -141,14 +141,16 @@ if [ "$in_repo" = true ]; then
       case $kind in
         active) emit OK "$area" "$name: active ($detail)" ;;
         inactive) emit INFO "$area" "$name: installed, not named in extensions, so it does nothing here" ;;
-        missing) emit FAIL "$area" "$name: named in extensions and not installed; ticket skills refuse to run without it" "install the $name plugin, or remove it from extensions in .claude/ccmagic.local.md on the base branch" ;;
+        missing) emit FAIL "$area" "$name: named in extensions and not installed; ticket skills refuse to run without it" "install the $name plugin, or remove require_extensions from ~/.claude/ccmagic.local.md if this machine does not need it" ;;
+        absent) emit INFO "$area" "$name: named in extensions, not installed, and not needed here, so its rules are skipped" ;;
         error) emit WARN "$area" "$name: $detail" "reinstall or update the plugin registered at that path" ;;
       esac
     done < <(jq -r '(.active[] | ["active", .name, .root]),
                     (.inactive[] | ["inactive", .]),
                     (.missing[] | ["missing", .]),
+                    (.absent[] | ["absent", .]),
                     (.errors[] | ["error", (.name // .root), .error]) | join("\u001f")' <<<"$xout")
-    jq -e '(.active + .inactive + .missing + .errors) | length > 0' <<<"$xout" >/dev/null \
+    jq -e '(.active + .inactive + .missing + .absent + .errors) | length > 0' <<<"$xout" >/dev/null \
       || emit OK "$area" "none named in extensions, none installed"
   fi
 else

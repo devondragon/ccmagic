@@ -67,11 +67,13 @@ needs_human_label: needs-human
 # merge_owner: self
 # merge_handoff_state: Awaiting Merge
 
-# Extensions this repository needs: other plugins that add rules to the ticket
+# Extensions this repository uses: other plugins that add rules to the ticket
 # skills (docs/extensions.md). Read from the base branch's copy, like
-# merge_owner. A named extension that is not installed stops the ticket
-# skill and parks an autonomous run; an installed one that is not named here
-# does nothing in this repository.
+# merge_owner. A named extension that is not installed is skipped without a
+# notice, so contributors do not need it; an installed one that is not named
+# here does nothing in this repository. A runner that must not work without the
+# named extensions sets `require_extensions: true` in its own user-level
+# ~/.claude/ccmagic.local.md; the key has no effect in this file.
 # extensions: [name]
 
 # Open the PR as a draft and mark it ready for review only at the finish step,
@@ -186,6 +188,8 @@ Copy this file to **`.claude/ccmagic.local.md`** in your project root and edit t
 | `merge_owner` | `self` merges from the run; any other value names an external gate: the run hands off to it and never merges, and `/ccmagic:auto-ticket` records its follow-ups for that gate instead of filing them. The gate's extra rules come from an extension. | `self` |
 | `merge_handoff_state` | Tracker state a handed-off ticket moves to on Linear/JIRA; applies the `awaiting-merge` label instead and leaves the issue open on GitHub, which has no custom states. | `Awaiting Merge` |
 | `draft_until_finish` | `true` opens the PR as a draft and marks it ready for review only at the finish step, before the merge or hand-off. | `false` |
+| `extensions` | Extensions this repository uses (`docs/extensions.md`). One that is not installed is skipped. | none |
+| `require_extensions` | `true` stops ticket skills and parks autonomous runs when an extension the repository names is not installed. User-level file only; ignored in this one. | `false` |
 | `max_feedback_passes` | Cap on the `pr-feedback` loop in an autonomous run before parking. | `3` |
 | `max_review_fix_passes` | Cap on the ticket-review fix loop in an autonomous run before parking. | `3` |
 | `finding_policy` | `fix-now` fixes in the PR every defect it introduced (below Critical too), missing tests for code it added, and doc or spec errors it introduced, and files follow-ups only for pre-existing problems, out-of-scope work, owner decisions, or fixes too large for the PR, and drops suggestions; `limited` fixes only Critical findings and missing acceptance criteria and files the rest. | `fix-now` |
@@ -197,7 +201,7 @@ Copy this file to **`.claude/ccmagic.local.md`** in your project root and edit t
 | `validate_timeout_seconds` | Per-check time limit for `ccm-validate`, at most 7200; a check that hits it fails as "timed out". It also bounds the install of missing Node dependencies, where hitting it is an `environment` result. Above 540, `/ccmagic:validate` runs the checks detached (`--start`, then `--wait`). | `540` |
 | `model_<step>` | Per-step model override (`model_work_ticket` … `model_push`, `model_visual`). | Balanced mapping |
 
-Every key above also has effect from a **user-level** `~/.claude/ccmagic.local.md` — the project file (this one) takes precedence over the user file, and both override the built-in defaults. Put personal defaults you want in every project (e.g. a longer `ci_timeout_minutes`) in the user file; override them per-repo here.
+Every key above also has effect from a **user-level** `~/.claude/ccmagic.local.md` — the project file (this one) takes precedence over the user file, and both override the built-in defaults. `require_extensions` is the exception: it is read from the user-level file only. Put personal defaults you want in every project (e.g. a longer `ci_timeout_minutes`) in the user file; override them per-repo here.
 
 ## How the detection cascade works
 

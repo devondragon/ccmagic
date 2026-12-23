@@ -311,6 +311,7 @@ When the run is on the **prompt-relay transport** (§7), the park routine change
 | `merge_owner` | string | `self` | Who owns merging the PR: `self` merges here, and any other value names an external merge gate the run hands off to instead of merging; the orchestrator's Step 6 then records follow-ups for that gate instead of filing them (`skills/auto-ticket/follow-up-record.md`). |
 | `merge_handoff_state` | string | `Awaiting Merge` | Tracker state a handed-off ticket moves to when `merge_owner` is not `self`. |
 | `draft_until_finish` | bool | `false` | `true` opens the PR as a draft and marks it ready for review only at the finish step, before the merge or hand-off (§2). |
+| `require_extensions` | bool | `false` | `true` parks a run when an extension the repository names is not installed; otherwise the run goes on without it. Read from the user file only, never from the project file (`docs/extensions.md`). |
 | `max_feedback_passes` | int | `3` | Cap on the `pr-feedback` loop (orchestrator Step 4) before parking. |
 | `max_review_fix_passes` | int | `3` | Cap on the ticket-review fix loop (orchestrator Step 3) before parking. Visual fix passes (Step 2b) do not count against it; `visual_round`, at most 3, bounds them. |
 | `finding_policy` | `fix-now` \| `limited` | `fix-now` | Which review findings the run fixes in its own PR and which it files as follow-ups (§11). `limited` fixes only CRITICAL findings and missing AC, the behavior before 3.33.0. |
