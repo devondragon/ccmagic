@@ -7955,7 +7955,40 @@ skills_no_private_names() {
 # ---- run -------------------------------------------------------------------
 
 MIRRORS=$(mktemp -d)
-trap 'rm -rf "$MIRRORS"' EXIT
+FAST_JQ=$(mktemp -d)
+trap 'rm -rf "$MIRRORS" "$FAST_JQ"' EXIT
+
+# A version manager's shim for jq (mise, asdf) takes about 20 ms to start, where
+# the binary behind it takes about 3 ms, and bin/ccm-* call jq many times in
+# every test. When jq on PATH is a shim, find the binary it would run and put a
+# link to it ahead of the shim. Only jq moves: no other tool's lookup changes.
+_runner_real_jq() {
+  local found p
+  found=$(command -v jq) || return 1
+  case "$found" in */shims/*) ;; *) return 1 ;; esac
+  if command -v mise >/dev/null 2>&1 && p=$(mise which jq 2>/dev/null) && [ -x "$p" ]; then
+    printf '%s\n' "$p"
+    return 0
+  fi
+  if command -v asdf >/dev/null 2>&1 && p=$(asdf which jq 2>/dev/null) && [ -x "$p" ]; then
+    printf '%s\n' "$p"
+    return 0
+  fi
+  # No jq version is active in the version manager, so its shim falls through
+  # to the next jq on PATH. Use that one.
+  while IFS= read -r p; do
+    case "$p" in */shims/*) ;; *)
+      printf '%s\n' "$p"
+      return 0
+      ;;
+    esac
+  done < <(type -ap jq)
+  return 1
+}
+if JQ_BIN=$(_runner_real_jq); then
+  ln -s "$JQ_BIN" "$FAST_JQ/jq"
+  export PATH="$FAST_JQ:$PATH"
+fi
 
 for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync|handoff)_'); do
   t "$fn" "$fn"
