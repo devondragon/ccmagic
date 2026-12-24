@@ -1,0 +1,27 @@
+name: Release
+
+# Tags and publishes the version in plugin.json when it changes on main. A run
+# for a version that is already released does nothing.
+on:
+  push:
+    branches: [main]
+    paths: [.claude-plugin/plugin.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # A manual run can name any branch; only main is released.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The script reads the version's history and the earlier release tags.
+          fetch-depth: 0
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/release.sh

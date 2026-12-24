@@ -8,7 +8,8 @@
 # For each name: NAME.json is printed to stdout, NAME.err to stderr, and
 # NAME.rc (default 0) is the exit code. -q/--jq is applied with jq -r.
 # Every call is appended to $GH_FIXTURES/calls.log. For pr-comment with
-# --body-file -, stdin is saved to $GH_FIXTURES/pr-comment.stdin.
+# --body-file -, stdin is saved to $GH_FIXTURES/pr-comment.stdin, and for
+# release-create, whose notes come from stdin, to release-create.stdin.
 set -u
 echo "$*" >>"$GH_FIXTURES/calls.log"
 name=""
@@ -33,6 +34,8 @@ case "$1 ${2:-}" in
     done
     ;;
   "repo view") name=repo-view ;;
+  "release view") name=release-view ;;
+  "release create") name=release-create; cat >"$GH_FIXTURES/release-create.stdin" ;;
   "api graphql")
     name=graphql
     case "$*" in *resolveReviewThread*) name=graphql-resolve ;; esac
