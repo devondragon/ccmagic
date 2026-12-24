@@ -7955,6 +7955,102 @@ skills_no_private_names() {
 # ---- run -------------------------------------------------------------------
 
 MIRRORS=$(mktemp -d)
+# ---- .github/scripts/release.sh ---------------------------------------------
+
+RELEASE=$ROOT/.github/scripts/release.sh
+
+# make_release_repo: main at 1.1.0 with a bare origin, 1.0.0 already tagged, and one
+# commit after the bump. Sets BUMP to the commit that set 1.1.0.
+# shellcheck disable=SC2016 # literal backticks in the changelog text
+make_release_repo() {
+  git init -q --bare "$T/origin.git"
+  git remote add origin "$T/origin.git"
+  mkdir -p .claude-plugin
+  echo '{"version":"1.0.0"}' >.claude-plugin/plugin.json
+  printf '# Changelog\n\n## [1.0.0] - 2026-01-01\n\nOld notes.\n' >CHANGELOG.md
+  g add -A && g commit -qm 'feat: first (#1)'
+  g tag -a ccmagic--v1.0.0 -m 'ccmagic 1.0.0'
+  echo '{"version":"1.1.0"}' >.claude-plugin/plugin.json
+  printf '# Changelog\n\n## [1.1.0] - 2026-02-01\n\nNew notes.\n\n### Fixed\n\n- A `thing`.\n\n## [1.0.0] - 2026-01-01\n\nOld notes.\n' >CHANGELOG.md
+  g add -A && g commit -qm "${1:-feat(ext)!: add a thing (#2)}" ${2:+-m "$2"}
+  BUMP=$(git rev-parse HEAD)
+  g commit -q --allow-empty -m 'docs: later (#3)'
+  git push -q origin main ccmagic--v1.0.0
+  fx release-create '{}'
+}
+
+# shellcheck disable=SC2016 # literal backticks in the changelog text
+release_tags_the_bump_commit_and_publishes() {
+  make_release_repo
+  run "$RELEASE"
+  check "$RC" 0
+  check "$(git --git-dir="$T/origin.git" rev-parse 'ccmagic--v1.1.0^{commit}')" "$BUMP"
+  check "$(git --git-dir="$T/origin.git" cat-file -t ccmagic--v1.1.0)" tag
+  check "$(grep '^release create' "$GH_FIXTURES/calls.log")" \
+    "release create ccmagic--v1.1.0 --verify-tag --latest=true --title v1.1.0: add a thing --notes-file -"
+  check "$(cat "$GH_FIXTURES/release-create.stdin")" "$(printf 'New notes.\n\n### Fixed\n\n- A `thing`.\n\n**Full diff:** https://github.com/acme/app/compare/ccmagic--v1.0.0...ccmagic--v1.1.0')"
+}
+
+release_title_of_a_merge_commit_is_the_pr_title() {
+  make_release_repo 'Merge pull request #2 from acme/x' 'fix(ext): mend a thing'
+  run "$RELEASE" --dry-run
+  check "$RC" 0
+  check "$(grep '^title:' <<<"$OUT")" "title: v1.1.0: mend a thing"
+}
+
+release_does_nothing_when_released() {
+  make_release_repo
+  fx release-view '{}'
+  run "$RELEASE"
+  check "$RC" 0
+  check "$(git --git-dir="$T/origin.git" tag)" ccmagic--v1.0.0
+  check "$(grep -c '^release create' "$GH_FIXTURES/calls.log")" 0
+}
+
+# A run that pushed the tag and then failed leaves only the release to create.
+release_reuses_a_pushed_tag() {
+  make_release_repo
+  g tag -a ccmagic--v1.1.0 "$BUMP" -m x
+  git push -q origin ccmagic--v1.1.0
+  run "$RELEASE"
+  check "$RC" 0
+  check "$(grep -c '^release create' "$GH_FIXTURES/calls.log")" 1
+}
+
+release_older_version_is_not_latest() {
+  make_release_repo
+  g tag -a ccmagic--v1.10.0 -m x
+  run "$RELEASE" --dry-run
+  check "$RC" 0
+  check "$(grep '^latest:' <<<"$OUT")" "latest: false"
+}
+
+release_dry_run_writes_nothing() {
+  make_release_repo
+  run "$RELEASE" --dry-run
+  check "$RC" 0
+  check "$(git tag)" ccmagic--v1.0.0
+  check "$(grep -c '^release create' "$GH_FIXTURES/calls.log")" 0
+}
+
+release_refuses_a_version_without_a_changelog_section() {
+  make_release_repo
+  printf '# Changelog\n\n## [1.0.0] - 2026-01-01\n\nOld notes.\n' >CHANGELOG.md
+  run "$RELEASE"
+  check "$RC" 1
+  check "$(cat "$T/stderr")" "release: CHANGELOG.md has no section for 1.1.0"
+  check "$(git --git-dir="$T/origin.git" tag)" ccmagic--v1.0.0
+}
+
+# The release workflow runs after the merge, so a bump with no changelog
+# section or with two different versions must fail here, on the PR.
+release_current_version_can_be_released() {
+  local v
+  v=$(jq -r .version "$ROOT/.claude-plugin/plugin.json")
+  check "$(jq -r '.plugins[0].version' "$ROOT/.claude-plugin/marketplace.json")" "$v"
+  check "$(awk -v h="## [$v]" 'index($0, h) == 1 {f = 1; next} /^## \[/ {f = 0} f && NF {print "notes"; exit}' "$ROOT/CHANGELOG.md")" notes
+}
+
 FAST_JQ=$(mktemp -d)
 trap 'rm -rf "$MIRRORS" "$FAST_JQ"' EXIT
 
@@ -7990,7 +8086,7 @@ if JQ_BIN=$(_runner_real_jq); then
   export PATH="$FAST_JQ:$PATH"
 fi
 
-for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync|handoff)_'); do
+for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync|handoff|release)_'); do
   t "$fn" "$fn"
 done
 

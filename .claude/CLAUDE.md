@@ -145,6 +145,9 @@ ccmagic/
 ├── evals/
 │   ├── NN-*/                  # review eval cases (prompt, graders)
 │   └── run.sh                 # runs the suite under a temp HOME (see evals/README.md)
+├── .github/
+│   ├── scripts/release.sh     # tags and publishes the version in plugin.json
+│   └── workflows/             # tests, release, Claude review
 ├── docs/
 │   └── ccmagic.local.md.example  # Template for per-project config
 ├── .claude/CLAUDE.md          # ← you are here (dev notes + conventions)
@@ -172,7 +175,7 @@ context: fork                  # For heavy skills (subagent isolation)
 
 ## Testing locally
 
-Scripts and hooks: `bash tests/run.sh` (add a case there for any change to `bin/` or `hooks/`), and `shellcheck -x bin/ccm-* hooks/*.sh tests/run.sh tests/relay-smoke.sh tests/stubs/gh evals/run.sh`. CI runs both, with Ubuntu's shellcheck 0.9.0, which flags some rules newer versions don't; to match it locally: `docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.9.0 -x bin/ccm-* hooks/*.sh tests/run.sh tests/relay-smoke.sh tests/stubs/gh evals/run.sh`. CI's jq is 1.7; to run the tests as CI does: `docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash -c 'apt-get update -qq && apt-get install -y -qq jq git perl >/dev/null && cp -r /src /w && cd /w && git config --global --add safe.directory "*" && bash tests/run.sh'`.
+Scripts and hooks: `bash tests/run.sh` (add a case there for any change to `bin/` or `hooks/`), and `shellcheck -x bin/ccm-* hooks/*.sh tests/run.sh tests/relay-smoke.sh tests/stubs/gh evals/run.sh .github/scripts/release.sh`. CI runs both, with Ubuntu's shellcheck 0.9.0, which flags some rules newer versions don't; to match it locally: `docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.9.0 -x bin/ccm-* hooks/*.sh tests/run.sh tests/relay-smoke.sh tests/stubs/gh evals/run.sh .github/scripts/release.sh`. CI's jq is 1.7; to run the tests as CI does: `docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash -c 'apt-get update -qq && apt-get install -y -qq jq git perl >/dev/null && cp -r /src /w && cd /w && git config --global --add safe.directory "*" && bash tests/run.sh'`.
 
 When a rule has exactly one right answer (a CI verdict, a config value, a merge precondition), put it in a `bin/ccm-*` script or a hook, and have the skill call the script and act on its JSON. Keep judgment in the skill. Skills reference scripts as `"${CLAUDE_PLUGIN_ROOT}/bin/ccm-<name>"`, grant both that path and the bare name in `allowed-tools` (`Bash(${CLAUDE_PLUGIN_ROOT}/bin/ccm-<name> *), Bash(ccm-<name> *)`), and say the bare name works too (plugin `bin/` is on `PATH`). A rule matches only the exact command text, so in a session without plain `Bash` a bare-name call needs the bare-name grant. Use `${CLAUDE_PLUGIN_ROOT}`, not `${CLAUDE_SKILL_DIR}/../..`: the model tends to normalize a `../..` path before running it, and the normalized path matches neither rule. Avoid `$VAR` or `${VAR}` expansions in commands the skill prescribes; narrow grants refuse them ("Contains expansion").
 
@@ -183,6 +186,10 @@ claude --plugin-dir ./
 # Verify all skills appear
 # Then test representative skills: doctor, init, review, work-ticket, push
 ```
+
+## Releasing
+
+Bump the version in both `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, and add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`, in the same PR; `tests/run.sh` fails without either. When the PR merges, `.github/workflows/release.yml` tags the commit `ccmagic--v<version>` and publishes a GitHub release with that changelog section as its notes and the PR title in its title. So every version that reaches `main` is released at once. Preview it with `.github/scripts/release.sh --dry-run`. If the run fails, rerun it or start the Release workflow by hand; it skips what is already done.
 
 ## When modifying skills
 
