@@ -1,3 +1,5 @@
+<img src="assets/ccmagic-sigil.svg" width="96" height="96" alt="CCMagic sigil">
+
 # ccmagic — dev workflow skills for Claude Code
 
 A focused set of Claude Code skills for the day-to-day dev loop: **tracker-aware ticket lifecycle** (Linear, GitHub Issues, or JIRA), **code review** (adaptive depth, multi-model, ticket-grounded), **debugging**, **design/QA**, and supporting verbs (push, pr, merge, test, validate, research).
@@ -422,3 +424,5 @@ Apache-2.0 — see `LICENSE`.
 ## Author
 
 Devon Hillard ([@devondragon](https://github.com/devondragon))
+
+[A Black Magic project](https://www.justblackmagic.com/projects)
