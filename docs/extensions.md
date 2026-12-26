@@ -105,7 +105,7 @@ A rule with one right answer belongs in a `check` handler, which the anchor's se
 
 A step agent's handshake may carry the keys in an active extension's `handshake_keys`, after `follow_ups:`, as `key: value` lines. The SubagentStop hook and `ccm-post-review` accept them only while that extension is active.
 
-The run record's `ccmagic` object gets the keys an extension's `auto.record` addendum section adds, after every key ccmagic writes. An extension never replaces one of ccmagic's keys.
+The run record's `ccmagic` object gets the keys an extension's `auto.record` addendum section adds, after every key ccmagic writes. An extension never replaces one of ccmagic's keys. A section that wants the run's token use calls `ccm-run-usage` (by its `${CLAUDE_PLUGIN_ROOT}/bin/` path), which prints it per step and model as one line of JSON.
 
 ## What ccm-ext trusts
 

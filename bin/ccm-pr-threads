@@ -15,6 +15,10 @@
 #                               comments[{id, author, by_author, created_at, url, body}]}
 #   open_thread_count          threads that are not handled (see below)
 #   new_comment_count          review comments above --since-id not by the PR author
+#   feedback_count             what a feedback pass would have to look at: open threads,
+#                              reviews by others that have a body or request changes,
+#                              and conversation comments by others. Linear's linkback
+#                              comment, which it posts on every linked PR, is left out
 #   reviews[]                  {id, author, state, submitted_at, body}
 #   issue_comments[]           {id, author, by_author, created_at, body}
 #   truncated                  true if a page limit was hit (100 threads, 50 comments
@@ -49,7 +53,7 @@ while [ $# -gt 0 ]; do
       case $since in ''|*[!0-9]*) echo "ccm-pr-threads: --since-id needs a non-negative integer" >&2; exit 4 ;; esac
       shift
       ;;
-    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     -*) echo "ccm-pr-threads: unknown flag $1" >&2; exit 4 ;;
     *) pr=${1#\#} ;;
   esac
@@ -142,6 +146,8 @@ jq --argjson since "$since" --argjson markers "$markers" --argjson verified "$ve
   | ($p.author.login // "") as $author
   | ($markers | map({(.id): .}) | add // {}) as $mk
   | def login: (.author.login // "ghost");
+    def has_body: ((.body // "") | test("\\S"));
+    def linkback: (login | IN("linear", "linear-code")) and ((.body // "") | contains("<!-- linear-linkback -->"));
     ($p.reviewThreads.nodes | map(
       (.comments.nodes | map({id: .databaseId, author: login, by_author: (login == $author),
                               created_at: .createdAt, url, body})) as $c
@@ -161,6 +167,9 @@ jq --argjson since "$since" --argjson markers "$markers" --argjson verified "$ve
       threads: $threads,
       open_thread_count: ($threads | map(select(.open)) | length),
       new_comment_count: ([$threads[].comments[] | select(.id > $since and (.by_author | not))] | length),
+      feedback_count: (($threads | map(select(.open)) | length)
+                       + ($p.reviews.nodes | map(select(login != $author and (.state == "CHANGES_REQUESTED" or has_body))) | length)
+                       + ($p.comments.nodes | map(select(login != $author and has_body and (linkback | not))) | length)),
       reviews: ($p.reviews.nodes | map({id: .databaseId, author: login, state, submitted_at: .submittedAt, body})),
       issue_comments: ($p.comments.nodes | map({id: .databaseId, author: login, by_author: (login == $author),
                                                created_at: .createdAt, body})),

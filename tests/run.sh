@@ -1861,6 +1861,124 @@ stop_orchestrator_other_general_purpose_ignored() {
   check "$RC,$OUT" "0,"
 }
 
+# The fork's own agent, which gives the orchestrator its 1-hour prompt cache.
+stop_orchestrator_named_agent_sent_back() {
+  orch_transcript "$T/t.jsonl" "$ORCH_DIR" "$ORCH_EDIT" "$ORCH_PUSH" "$ORCH_PR"
+  run_orch_hook "$RS105_END" "$T/t.jsonl" ccmagic:orchestrator
+  check "$RC,$(blocked)" "0,block"
+  orch_transcript "$T/t2.jsonl" "$ORCH_DIR" "$ORCH_READS" "$ORCH_STEP"
+  run_orch_hook 'RS-1 merged. PR #7.' "$T/t2.jsonl" ccmagic:orchestrator
+  check "$RC,$OUT" "0,"
+}
+
+# The skill names the agent, the agent sets only the cache (the skill's model:
+# decides the model), and it lists no tools, so it inherits the MCP ones.
+skills_auto_ticket_forks_to_orchestrator_agent() {
+  local fm
+  fm=$(awk '/^---$/ {n++; next} n == 1' "$ROOT/skills/auto-ticket/SKILL.md")
+  check "$(grep -cxF 'agent: ccmagic:orchestrator' <<<"$fm"),$(grep -cxF 'context: fork' <<<"$fm"),$(grep -cxF 'model: sonnet' <<<"$fm")" "1,1,1"
+  fm=$(awk '/^---$/ {n++; next} n == 1' "$ROOT/agents/orchestrator.md")
+  check "$(grep -cxF 'name: orchestrator' <<<"$fm"),$(grep -A1 -xF 'experimental:' <<<"$fm" | grep -cxF '  cacheTtl: 1h'),$(grep -cE '^(model|tools):' <<<"$fm")" "1,1,0"
+}
+
+# ---- subagent-stop-usage and ccm-run-usage ------------------------------------
+
+# mk_usage_agent ID TYPE PARENT PROMPT: an agent's meta file and the first line of
+# its transcript, as Claude Code 2.1.310 writes them.
+mk_usage_agent() {
+  jq -cn --arg t "$2" --arg p "$3" '{agentType: $t} + (if $p == "" then {} else {parentAgentId: $p} end)' >"$T/sub/agent-$1.meta.json"
+  jq -cn --arg c "$4" '{type: "user", message: {role: "user", content: $c}}' >"$T/sub/agent-$1.jsonl"
+}
+
+# mk_usage_call ID MESSAGE_ID MODEL IN OUT CW5M CW1H CR: one transcript entry of a call.
+mk_usage_call() {
+  jq -cn --arg i "$2" --arg m "$3" --argjson a "$4" --argjson b "$5" --argjson c "$6" --argjson d "$7" --argjson e "$8" \
+    '{type: "assistant", message: {id: $i, model: $m, usage: {input_tokens: $a, output_tokens: $b, cache_creation_input_tokens: ($c + $d),
+      cache_read_input_tokens: $e, cache_creation: {ephemeral_5m_input_tokens: $c, ephemeral_1h_input_tokens: $d}}}}' >>"$T/sub/agent-$1.jsonl"
+}
+
+# run_usage_hook STOPPING_AGENT_ID [AGENT_TYPE] [SESSION]
+run_usage_hook() {
+  OUT=$(jq -n --arg p "$T/sub/agent-$1.jsonl" --arg a "${2:-ccmagic:auto-finish}" --arg s "${3:-S1}" --arg c "$PWD" \
+    '{hook_event_name: "SubagentStop", session_id: $s, agent_type: $a, agent_transcript_path: $p, cwd: $c}' |
+    ${HOOK_BASH:-bash} "$HOOKS/subagent-stop-usage.sh" 2>"$T/stderr") && RC=0 || RC=$?
+}
+
+mk_usage_row() { jq -r --arg s "$1" '.[] | select(.step == $s) | [.model, .runs, .calls, .in, .out, .cw5m, .cw1h, .cr] | join(",")' <<<"$OUT"; }
+
+seed_usage() {
+  mkdir -p "$T/sub"
+  mk_usage_agent orch ccmagic:orchestrator "" "Base directory for this skill: x"
+  mk_usage_call orch m1 claude-sonnet-5-5 2 10 0 100 0
+  mk_usage_agent w1 ccmagic:auto-work orch $'AUTONOMOUS RUN CONTEXT\nautonomous: true'
+  # One message, two entries: the later usage is the call's.
+  mk_usage_call w1 m2 claude-opus-5-5 3 5 40 0 7
+  mk_usage_call w1 m2 claude-opus-5-5 3 50 40 0 7
+  mk_usage_agent w2 ccmagic:auto-work orch $'AUTONOMOUS RUN CONTEXT\nfix_pass: 1\nfix_source: review'
+  mk_usage_call w2 m3 claude-opus-5-5 1 20 30 0 0
+  mk_usage_agent w3 ccmagic:auto-work orch $'AUTONOMOUS RUN CONTEXT\nfix_pass: 2'
+  mk_usage_call w3 m4 claude-sonnet-5-5 1 21 31 0 0
+  mk_usage_agent r1 ccmagic:auto-review orch "review"
+  mk_usage_call r1 m5 claude-opus-5-5 1 1 1 0 1
+  mk_usage_agent e1 Explore r1 "correctness"
+  mk_usage_call e1 m6 claude-opus-5-5 1 2 3 0 4
+  mk_usage_agent e2 Explore r1 "testing"
+  mk_usage_call e2 m7 claude-opus-5-5 1 2 3 0 4
+  mk_usage_agent f1 ccmagic:auto-finish orch "finish"
+  mk_usage_call f1 m8 claude-haiku-5-5 1 1 1 0 1
+  # Not under this orchestrator: another agent of the same session.
+  mk_usage_agent z1 Explore "" "unrelated"
+  mk_usage_call z1 m9 claude-opus-5-5 999 999 999 0 999
+}
+
+usage_totals_per_step_and_model() {
+  seed_usage
+  echo 'not json "type":"assistant"' >>"$T/sub/agent-w1.jsonl"
+  mk_usage_call w1 s1 '<synthetic>' 0 0 0 0 0
+  run_usage_hook f1
+  check "$RC,$OUT" "0,"
+  # Twice: the totals are computed again, never added to.
+  run_usage_hook f1
+  CLAUDE_CODE_SESSION_ID=S1 run "$BIN/ccm-run-usage"
+  check "$RC,$(jqval 'length')" "0,7"
+  check "$(mk_usage_row orchestrator)" "claude-sonnet-5-5,1,1,2,10,0,100,0"
+  check "$(mk_usage_row work-ticket)" "claude-opus-5-5,1,1,3,50,40,0,7"
+  check "$(mk_usage_row work-ticket-fix)" $'claude-opus-5-5,1,1,1,20,30,0,0\nclaude-sonnet-5-5,1,1,1,21,31,0,0'
+  check "$(mk_usage_row review-ticket)" "claude-opus-5-5,1,1,1,1,1,0,1"
+  check "$(mk_usage_row review-ticket/Explore)" "claude-opus-5-5,2,2,2,4,6,0,8"
+  check "$(mk_usage_row finish-ticket)" "claude-haiku-5-5,1,1,1,1,1,0,1"
+}
+
+# A rerun in the same checkout must not report the earlier session's run, and
+# without a session id there is no telling whose numbers they are.
+usage_other_session_prints_empty() {
+  seed_usage
+  run_usage_hook f1
+  CLAUDE_CODE_SESSION_ID=S2 run "$BIN/ccm-run-usage"
+  check "$RC,$OUT" "0,[]"
+  CLAUDE_CODE_SESSION_ID='' run "$BIN/ccm-run-usage"
+  check "$RC,$OUT" "0,[]"
+}
+
+usage_nothing_recorded_prints_empty() {
+  CLAUDE_CODE_SESSION_ID=S1 run "$BIN/ccm-run-usage"
+  check "$RC,$OUT" "0,[]"
+  run "$BIN/ccm-run-usage" extra
+  check "$RC" "4"
+}
+
+usage_hook_ignores_what_it_cannot_use() {
+  seed_usage
+  run_usage_hook e1 Explore
+  check "$RC,$OUT" "0,"
+  run_usage_hook missing
+  check "$RC,$OUT" "0,"
+  OUT=$(printf 'not json' | ${HOOK_BASH:-bash} "$HOOKS/subagent-stop-usage.sh" 2>/dev/null) && RC=0 || RC=$?
+  check "$RC,$OUT" "0,"
+  CLAUDE_CODE_SESSION_ID=S1 run "$BIN/ccm-run-usage"
+  check "$OUT" "[]"
+}
+
 stop_orchestrator_other_agent_types_ignored() {
   orch_transcript "$T/t.jsonl" "$ORCH_DIR" "$ORCH_EDIT"
   run_orch_hook "$RS105_END" "$T/t.jsonl" ccmagic:auto-work
@@ -2090,6 +2208,31 @@ threads_open_counts_unhandled_threads() {
   # T2 ends with an author reply but no disposition marker, so it stays open.
   check "$(jqval .open_thread_count),$(jqval '[.threads[] | select(.open) | .id] | join(",")')" "3,T1,T2,T4"
   check "$(jqval .max_review_comment_id),$(jqval .new_comment_count),$(jqval .truncated)" "160,4,false"
+}
+
+# What decides whether auto-ticket runs its pr-feedback step.
+threads_feedback_count() {
+  seed_threads
+  # Three open threads; the review has no body and requests nothing.
+  run "$BIN/ccm-pr-threads" 7
+  check "$(jqval .feedback_count)" "3"
+  local pr='{"data":{"repository":{"pullRequest":{"number":7,"author":{"login":"me"},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviews":{"pageInfo":{"hasNextPage":false},"nodes":%s},"comments":{"pageInfo":{"hasNextPage":false},"nodes":%s}}}}}'
+  local link='{"databaseId":1,"author":{"login":"linear-code"},"body":"<!-- linear-linkback -->\\nENG-1","createdAt":"2026-09-01T00:00:00Z"}'
+  local own='{"databaseId":2,"author":{"login":"me"},"body":"review report","createdAt":"2026-09-01T00:00:00Z"}'
+  # shellcheck disable=SC2059  # the format is the fixture
+  fx graphql "$(printf "$pr" '[]' "[$link,$own]")"
+  run "$BIN/ccm-pr-threads" 7
+  check "$(jqval .feedback_count),$(jqval .truncated)" "0,false"
+  # The same text from anyone but Linear counts, and so does a plain comment.
+  # shellcheck disable=SC2059
+  fx graphql "$(printf "$pr" '[]' "[${link/linear-code/mallory},{\"databaseId\":3,\"author\":{\"login\":\"claude\"},\"body\":\"2 findings\",\"createdAt\":\"2026-09-01T00:00:00Z\"}]")"
+  run "$BIN/ccm-pr-threads" 7
+  check "$(jqval .feedback_count)" "2"
+  # Reviews: a body counts, a bare request for changes counts, a bare approval and the author's own do not.
+  # shellcheck disable=SC2059
+  fx graphql "$(printf "$pr" '[{"databaseId":4,"author":{"login":"a"},"state":"COMMENTED","submittedAt":"x","body":"see below"},{"databaseId":5,"author":{"login":"a"},"state":"CHANGES_REQUESTED","submittedAt":"x","body":""},{"databaseId":6,"author":{"login":"a"},"state":"APPROVED","submittedAt":"x","body":" "},{"databaseId":7,"author":{"login":"me"},"state":"COMMENTED","submittedAt":"x","body":"mine"}]' '[]')"
+  run "$BIN/ccm-pr-threads" 7
+  check "$(jqval .feedback_count)" "2"
 }
 
 threads_since_id_marks_new() {
@@ -8086,7 +8229,7 @@ if JQ_BIN=$(_runner_real_jq); then
   export PATH="$FAST_JQ:$PATH"
 fi
 
-for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync|handoff|release)_'); do
+for fn in $(declare -F | awk '{print $3}' | grep -E '^(context|ext|ci|merge_gate|guard|post|postreview|stop|usage|threads|reply|validate|route|guide|doctor|extreview|skills|finish|baseline|propose|specdelta|openspecver|harness|followup|basesync|handoff|release)_'); do
   t "$fn" "$fn"
 done
 
