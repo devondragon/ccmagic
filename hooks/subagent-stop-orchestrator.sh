@@ -3,8 +3,9 @@
 # after doing the work itself instead of running the step agents, since that
 # skips the per-step checks and handshakes.
 #
-# auto-ticket runs as a forked skill, so it stops as a `general-purpose`
-# subagent whose transcript opens with the skill text. The skill never edits
+# auto-ticket runs as a forked skill, so it stops as a `ccmagic:orchestrator`
+# subagent (`general-purpose` before 4.7.0, and still on a Claude Code that
+# cannot load the named agent) whose transcript opens with the skill text. The skill never edits
 # code: every change is made by a step agent (SKILL.md, "Step execution
 # mode"). In two field runs (RS-94, RS-105) the orchestrator never spawned a
 # step agent: it edited the file, committed, pushed, and opened the PR itself,
@@ -36,7 +37,7 @@ INPUT=$(cat)
 command -v jq >/dev/null 2>&1 || exit 0
 
 agent_type=$(jq -r '.agent_type // empty' <<<"$INPUT" 2>/dev/null) || exit 0
-[ "$agent_type" = general-purpose ] || exit 0
+case $agent_type in ccmagic:orchestrator | general-purpose) ;; *) exit 0 ;; esac
 [ "$(jq -r '.stop_hook_active // false' <<<"$INPUT" 2>/dev/null)" = false ] || exit 0
 transcript=$(jq -r '.agent_transcript_path // empty' <<<"$INPUT" 2>/dev/null) || exit 0
 

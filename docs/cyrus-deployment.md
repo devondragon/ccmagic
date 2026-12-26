@@ -92,7 +92,8 @@ Granting one without the other still strands the run (a fork hits `File is in a 
    "Bash(ccm-external-review *)", "Bash(ccm-merge-gate *)", "Bash(ccm-post-review *)",
    "Bash(ccm-pr-reply *)", "Bash(ccm-pr-threads *)", "Bash(ccm-review-route *)", "Bash(ccm-review-guide *)",
    "Bash(ccm-validate *)", "Bash(ccm-openspec-version *)", "Bash(ccm-harness *)", "Bash(ccm-ext *)",
-   "Bash(ccm-finish-guard *)", "Bash(ccm-spec-delta *)", "Bash(ccm-followup-check *)", "Bash(ccm-base-sync *)", "Bash(openspec:*)"
+   "Bash(ccm-finish-guard *)", "Bash(ccm-spec-delta *)", "Bash(ccm-followup-check *)", "Bash(ccm-base-sync *)",
+   "Bash(ccm-run-usage)", "Bash(ccm-run-usage *)", "Bash(openspec:*)"
    ```
 
    Without the `ccm-*` rules a run stalls on its first script call. `tests/relay-smoke.sh --narrow-bash` runs with exactly this set.
