@@ -1951,6 +1951,14 @@ usage_totals_per_step_and_model() {
 
 # A rerun in the same checkout must not report the earlier session's run, and
 # without a session id there is no telling whose numbers they are.
+# jq 1.6 (Debian bookworm, where Cyrus runs) does not compile a program whose variable is named after a jq
+# keyword, such as $label. Later versions do, so only this check sees it on a newer machine.
+usage_no_jq_variable_is_a_keyword() {
+  local words='(label|if|then|elif|else|end|as|def|reduce|foreach|try|catch|and|or|import|include|__loc__)' found
+  found=$(grep -nE -- "--(arg|argjson|slurpfile|rawfile) +$words |as +\\\$$words( |\$)" "$BIN"/ccm-* "$HOOKS"/*.sh || true)
+  [ -z "$found" ] || { echo "$found"; return 1; }
+}
+
 usage_other_session_prints_empty() {
   seed_usage
   run_usage_hook f1

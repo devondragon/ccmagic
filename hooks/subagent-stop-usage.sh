@@ -83,14 +83,14 @@ while IFS=$'\t' read -r id depth type step step_type; do
   fi
   # A message is written once per content block, each time with the usage so
   # far, so the last entry of an id is the one to count.
-  grep -F '"type":"assistant"' "$dir/agent-$id.jsonl" 2>/dev/null | jq -n -R -c --arg label "$label" --arg id "$id" '
+  grep -F '"type":"assistant"' "$dir/agent-$id.jsonl" 2>/dev/null | jq -n -R -c --arg name "$label" --arg id "$id" '
     reduce (inputs | fromjson? | select(.type == "assistant" and (.message.usage | type) == "object" and .message.model != "<synthetic>")) as $e
       ({}; .[$e.message.id // $e.uuid] = $e.message)
     | [.[]] | group_by(.model)[]
     | (map(.usage)) as $u
     | def total(f): $u | map(f // 0) | add;
       total(.cache_creation.ephemeral_1h_input_tokens) as $cw1h
-    | {step: $label, agent: $id, model: .[0].model, calls: length, in: total(.input_tokens), out: total(.output_tokens),
+    | {step: $name, agent: $id, model: .[0].model, calls: length, in: total(.input_tokens), out: total(.output_tokens),
        cw5m: (total(.cache_creation_input_tokens) - $cw1h), cw1h: $cw1h, cr: total(.cache_read_input_tokens)}' 2>/dev/null
 done <<<"$tree" | jq -sc --arg session "$session" '
   {session: $session, usage: (group_by([.step, .model]) | map({
