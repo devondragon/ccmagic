@@ -2,6 +2,20 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.7.0] - 2026-12-26
+
+An unattended run costs less and can say what it cost. No step's model changes.
+
+### Changed
+
+- `/ccmagic:auto-ticket` runs as a new agent, `ccmagic:orchestrator`, whose only setting is a 1-hour prompt cache (`experimental.cacheTtl`, Claude Code 2.1.248 or later; older versions ignore it). The orchestrator waits on step agents for longer than the default 5-minute cache life, so it used to write its whole context to the cache again after most steps. The skill's own `model:` still decides its model, and the step agents keep the default cache. A session on usage credits, or one with `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` or `FORCE_PROMPT_CACHING_5M` set, does not get the 1-hour cache.
+- `/ccmagic:auto-ticket` skips the pr-feedback step in a pass where the PR has nothing from a reviewer to act on (Step 4a). The pass still validates, waits for CI, and reads the threads again, and it still counts as a feedback pass. The run record's `steps` then has no `pr-feedback` entry for that pass, which `ccm-finish-guard` already accepted.
+
+### Added
+
+- `ccm-pr-threads` prints `feedback_count`: open threads, plus reviews by others that have a body or request changes, plus conversation comments by others. The linkback comment Linear posts on every linked PR is left out.
+- `ccm-run-usage` prints the tokens an `/ccmagic:auto-ticket` run has used so far, per step and model, for an extension that puts them in its run record. A SubagentStop hook (`hooks/subagent-stop-usage.sh`) totals them from the transcripts each time a step agent stops, since a session's sandbox may not let it read them. Fix passes are counted apart from the first work pass (`work-ticket-fix`), and the agents a step starts under that step (`review-ticket/Explore`). The session that started the skill and the orchestrator's own work after its last step are left out.
+
 ## [4.6.0] - 2026-12-22
 
 The ticket skills work for a contributor who has no access to the maintainers' tracker and cannot merge.

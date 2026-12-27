@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# ccm-run-usage: the tokens this /auto-ticket run has used so far, per step and
+# model, as one line of JSON for its run record.
+#
+# Usage: ccm-run-usage
+#
+# Output: an array, one entry per step and model, `[]` when nothing was recorded
+# for this session:
+#   step    work-ticket, review-ticket, visual, pr-feedback, validate, push,
+#           finish-ticket, or orchestrator; `<step>-fix` for a fix pass; and
+#           `<step>/<agent type>` for the agents a step started
+#   model   the model id the calls ran on
+#   runs    how many agents
+#   calls   API calls
+#   in, out             uncached input and output tokens
+#   cw5m, cw1h, cr      tokens written to the 5-minute and 1-hour prompt cache,
+#                       and read from it
+#
+# hooks/subagent-stop-usage.sh writes the totals each time a step agent stops
+# (it says what they leave out). Numbers from another session's run in this
+# checkout are never printed.
+#
+# Exit codes: 0 ok (`[]` included), 4 usage error.
+
+set -euo pipefail
+# shellcheck source=bin/ccm-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ccm-lib.sh"
+
+case ${1:-} in
+  '') ;;
+  -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+  *) echo "ccm-run-usage: takes no arguments" >&2; exit 4 ;;
+esac
+
+file="$(ccm_state_dir)/run-usage.json"
+[ -r "$file" ] || { echo '[]'; exit 0; }
+jq -c --arg s "${CLAUDE_CODE_SESSION_ID:-}" 'if $s != "" and .session == $s then .usage else [] end' "$file" 2>/dev/null || echo '[]'
