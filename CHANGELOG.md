@@ -2,6 +2,12 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.7.1] - 2026-12-27
+
+### Fixed
+
+- `ccm-run-usage` printed `[]` for every run on a machine with jq 1.6, Debian bookworm's version. The hook behind it named a jq variable `$label`, a keyword that jq 1.6 does not accept there, so it wrote no totals. Nothing else in a run was affected.
+
 ## [4.7.0] - 2026-12-26
 
 An unattended run costs less and can say what it cost. No step's model changes.
