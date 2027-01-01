@@ -15,8 +15,8 @@
 #   --attached (with --start) only prepare the run, for --attach to start
 #   --attach   run a prepared run's worker in the foreground
 #   --wait     wait up to SECONDS (default 480, at most 570) for that run
-#   --ci-confirm  say whether CI passed on HEAD, for a test check that still
-#              failed on its rerun (below)
+#   --ci-confirm  say whether CI passed on HEAD, for failed checks marked
+#              ci_can_decide (below)
 #
 # Each check has at most one command, and its exit code is the verdict. The
 # command comes from config key validate_<check> (a value of `none` disables
@@ -69,7 +69,7 @@
 # duration_s?, log?, reason?, tail?}); it is absent when nothing was needed.
 #
 # Output: {status, timeout_seconds, install?, checks: [{name, command, source,
-# status, exit_code, duration_s, log, reason?, tail?}]}
+# status, exit_code, duration_s, log, reason?, tail?, ci_can_decide?}]}
 #
 # Status values and exit codes:
 #   pass            0  every check that ran passed
@@ -108,7 +108,15 @@
 # rerun's output; null for an unknown runner), reason?, tail?}.
 # CCM_VALIDATE_RERUN_MIN_SECONDS replaces the 30 (tests only).
 #
-# --ci-confirm: whether CI on HEAD decides a test check that failed twice. It
+# ci_can_decide: true on a failed check whose result CI on the same head may
+# replace, absent on any other. It is set on a `test` check that failed, timed
+# out, or had no time left for its rerun, and on a `build` check that failed or
+# timed out when its command runs Gradle or Maven, since that build runs the
+# whole test suite again (a slow or restricted sandbox fails both at once). Any
+# other build, and format, lint, and types, are quick and do not depend on the
+# machine, so their failures stand.
+#
+# --ci-confirm: whether CI on HEAD decides the checks marked ci_can_decide. It
 # prints {status, reason, head, ci, call_again?}:
 #   ci-green        0  the working tree is clean, HEAD is the head of this
 #                      branch's pull request, ccm-ci-status reports `green`
@@ -845,6 +853,16 @@ run_bounded() {
   return "$rc"
 }
 
+# ci_can_decide CHECK CMD: whether CI on the same head may replace this check's
+# failure (header).
+ci_can_decide() {
+  case $1 in
+    test) return 0 ;;
+    build) grep -Eq '(^|[[:space:]/;&|])(gradlew?|mvnw?)([[:space:]]|$)' <<<"$2" ;;
+    *) return 1 ;;
+  esac
+}
+
 # timeout exits 124 on SIGTERM and 137 when --kill-after had to SIGKILL.
 timed_out() { [ -n "$timeout_bin" ] && { [ "$1" -eq 124 ] || [ "$1" -eq 137 ]; }; }
 
@@ -1218,12 +1236,15 @@ for check in $checks; do
     if timed_out "$rc"; then
       reason="timed out after ${timeout_s}s"
     fi
+    decide=false
+    if ci_can_decide "$check" "$cmd"; then decide=true; fi
     results+=("$(jq -n --arg n "$check" --arg c "$cmd" --arg s "$source" --arg l "$log" \
       --argjson rc "$rc" --argjson d "$duration" --arg r "$reason" --arg tail "$(tail -n 40 "$log")" \
-      --arg rr "$rerun_json" \
+      --arg rr "$rerun_json" --argjson ci "$decide" \
       '{name: $n, command: $c, source: $s, status: "failed", exit_code: $rc, duration_s: $d, log: $l}
        + (if $r == "" then {} else {reason: $r} end) + {tail: $tail}
-       + (if $rr == "" then {} else {rerun: ($rr | fromjson)} end)')")
+       + (if $rr == "" then {} else {rerun: ($rr | fromjson)} end)
+       + (if $ci then {ci_can_decide: true} else {} end)')")
   fi
 done
 

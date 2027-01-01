@@ -2744,6 +2744,47 @@ validate_timeout_seconds: 1"
   check "$(jqval .status),$(test_check .rerun),$(wc -l <"$T/runs" | tr -d ' ')" "fail,null,1"
 }
 
+# marked_checks: every failed check as name:ci_can_decide, in order.
+marked_checks() { jq -r '[.checks[] | select(.status == "failed") | "\(.name):\(.ci_can_decide // false)"] | join(",")' <<<"$OUT"; }
+
+validate_ci_can_decide_marks_tests_and_jvm_builds_only() {
+  # A test check that failed twice, beside checks CI never settles.
+  seed_pkg '{"lint":"false","test":"exit 2","build":"exit 3"}'
+  run "$BIN/ccm-validate"
+  check "$(jqval .status),$(marked_checks)" "fail,lint:false,test:true,build:false"
+  # Gradle and Maven builds run the tests again, however they are called.
+  local cmd
+  for cmd in './gradlew build' 'sh ./gradlew build' 'CI=1 gradle build' 'mvn -B verify' 'cd . && ./mvnw verify'; do
+    config "validate_lint: none
+validate_test: none
+validate_build: $cmd"
+    run "$BIN/ccm-validate" --only build
+    check "$(jqval .status),$(marked_checks)" "fail,build:true"
+  done
+  # A name that only contains the word is not one.
+  config "validate_build: ./not-gradlew-build"
+  run "$BIN/ccm-validate" --only build
+  check "$(marked_checks)" "build:false"
+}
+
+validate_ci_can_decide_absent_on_passing_checks() {
+  seed_pkg '{"test":"true"}'
+  run "$BIN/ccm-validate" --only test
+  check "$(jqval .status),$(test_check .ci_can_decide)" "pass,null"
+}
+
+validate_ci_can_decide_marks_timed_out_and_unrerun_tests() {
+  has_timeout_bin || { echo "  (skipped: no timeout binary)"; return 0; }
+  config "validate_test: sleep 5
+validate_timeout_seconds: 1"
+  run "$BIN/ccm-validate" --only test
+  check "$(test_check .reason),$(test_check .rerun),$(marked_checks)" '"timed out after 1s",null,test:true'
+  config "validate_test: exit 1
+validate_timeout_seconds: 20"
+  run "$BIN/ccm-validate" --only test
+  check "$(test_check .rerun.status),$(marked_checks)" '"skipped",test:true'
+}
+
 # ci_head_pr [CHECKS_JSON] [RC]: an open PR whose head is HEAD, and its checks.
 ci_head_pr() {
   local sha
