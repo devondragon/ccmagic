@@ -2,6 +2,19 @@
 
 All notable changes to ccmagic are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.8.0] - 2027-01-01
+
+Fewer unattended runs park on a slow sandbox, and long test runs cost less.
+
+### Changed
+
+- In autonomous mode, green CI on the same head now also settles a local `test` check that timed out, and a Gradle or Maven `build` check that failed or timed out. Before, `/ccmagic:validate` asked CI only when `test` was the one failed check and its rerun had failed, so a suite that could not finish on a busy machine, or a Gradle `build` that failed the same tests as `test` did, got fix passes that had nothing to fix and then parked. CI is trusted under the same conditions as before: a clean tree, `HEAD` pushed as the pull request's head, and at least one counted check that ran and passed. A format, lint, or types failure, and any other build, still fails locally.
+- The work and validate steps use a 1-hour prompt cache (`experimental.cacheTtl`), as the orchestrator has since 4.7.0. A test run of eight or nine minutes outlasts the default 5-minute cache, so the next call wrote the step's whole context to the cache again. The review step and the agents it starts keep the default, which costs less for them.
+
+### Added
+
+- `ccm-validate` marks each failed check that CI may settle with `ci_can_decide: true`.
+
 ## [4.7.1] - 2026-12-27
 
 ### Fixed

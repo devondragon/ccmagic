@@ -6,6 +6,8 @@ skills:
   - ccmagic:work-ticket
   - ccmagic:debug
 tools: Read, Write, Edit, Bash, Glob, Grep, Task, TodoWrite
+experimental:
+  cacheTtl: 1h
 ---
 
 You are running the **work** step of an autonomous ticket run driven by `/ccmagic:auto-ticket`.
